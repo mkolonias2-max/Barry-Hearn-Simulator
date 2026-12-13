@@ -1,6 +1,7 @@
 extends Node3D
 
 const Sim = preload("res://table_sim.gd")
+const ENGINE_REVISION = "10"
 const NAMES = ["Break Builder","Grinder","Long-Pot Ambusher","Technician","Escape Artist","Young Chaos Prodigy"]
 const SKILLS = [
 	[14,18,17,14,16,15,12,10,13,14,15],
@@ -16,6 +17,7 @@ var meshes: Array[MeshInstance3D] = []
 var camera: Camera3D
 var score_label: Label
 var status_label: Label
+var snooker_label: Label
 var log_label: RichTextLabel
 var mode_button: Button
 var skill_label: Label
@@ -172,7 +174,7 @@ func make_ui():
 	var top = PanelContainer.new()
 	base.add_child(top)
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	top.offset_bottom = 112
+	top.offset_bottom = 136
 	var topcol = VBoxContainer.new()
 	top.add_child(topcol)
 	var settings = HBoxContainer.new()
@@ -196,6 +198,9 @@ func make_ui():
 	score_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	status_label = label(topcol,"",18)
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	snooker_label=label(topcol,"",20)
+	snooker_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	snooker_label.add_theme_color_override("font_color",Color("e9be78"))
 	var bottom = PanelContainer.new()
 	base.add_child(bottom)
 	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
@@ -285,8 +290,10 @@ func update_score():
 		var remaining=sim.points_remaining(phase)
 		var behind=0 if scores[0]<scores[1] else 1
 		var needed=sim.snookers_required(scores[1-behind]-scores[behind],phase)
-		skill_label.text+="   |   %d points remaining" % remaining
-		if needed>0: skill_label.text+="   |   %s needs %d snooker%s" % [who(behind),needed,"" if needed==1 else "s"]
+		snooker_label.text="%d POINTS REMAINING" % remaining
+		if needed>0: snooker_label.text+="  •  %s NEEDS %d SNOOKER%s" % [who(behind),needed,"" if needed==1 else "S"]
+	else: snooker_label.text="FRAME COMPLETE"
+	skill_label.text+="   |   Engine r"+ENGINE_REVISION
 	shot_button.disabled = shot_in_progress or match_over
 	safety_button.disabled = career_match or shot_in_progress or between_frames or match_over or active!=0
 	if career_match: return_button.disabled=shot_in_progress
@@ -323,7 +330,7 @@ func next_shot():
 		return
 	var remaining=sim.points_remaining(phase)
 	var deficit=scores[1-active]-scores[active]
-	var seek_snooker=sim.snookers_required(deficit,phase)>0 and phase!=0
+	var seek_snooker=sim.snookers_required(deficit,phase)>0
 	var must_attack=deficit>remaining*0.55 and deficit<=remaining
 	# On a colour after a red, the opponent's next ball is a red (or yellow).
 	var reply_legal:Array[int]=[]
@@ -461,7 +468,7 @@ func checkpoint():
 	if not career_match or match_over or shot_in_progress: return
 	var balls: Array=[]
 	for b in sim.balls: balls.append({"value":b.value,"x":b.p.x,"y":b.p.y,"live":b.live})
-	Promoter.data["match_snapshot"]={"balls":balls,"scores":scores.duplicate(),"frames":frames.duplicate(),"active":active,"phase":phase,"nominated":nominated,"current_break":current_break,"high_break":high_break.duplicate(),"shot_count":shot_count,"between_frames":between_frames,"rng_state":str(sim.rng.state),"messages":Array(messages)}
+	Promoter.data["match_snapshot"]={"engine_revision":ENGINE_REVISION,"balls":balls,"scores":scores.duplicate(),"frames":frames.duplicate(),"active":active,"phase":phase,"nominated":nominated,"current_break":current_break,"high_break":high_break.duplicate(),"shot_count":shot_count,"between_frames":between_frames,"rng_state":str(sim.rng.state),"messages":Array(messages)}
 	Promoter.save_career()
 
 func restore_match(s: Dictionary):
@@ -481,6 +488,7 @@ func restore_match(s: Dictionary):
 	between_frames=bool(s.between_frames)
 	sim.rng.state=int(str(s.rng_state))
 	messages.assign(s.messages)
-	say("Match resumed.")
+	say("Match resumed — engine r"+ENGINE_REVISION+".")
 	sync_meshes()
+	if not between_frames: check_concession()
 	update_score()

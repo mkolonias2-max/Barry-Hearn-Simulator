@@ -121,6 +121,8 @@ func run():
 	check(s.import_save(1,code)!="Career imported successfully.","Import cannot overwrite")
 	check(s.import_save(2,code)=="Career imported successfully.","Portable save imports into empty slot")
 	check(s.signed_ids().size()==9 and s.data.turn==53,"Imported state preserved")
+	# Resume a previous-engine match snapshot with the new match scene.
+	verify_resumed_match(s)
 	if failures==0: print("Promoter checks passed")
 	quit(0 if failures==0 else 1)
 
@@ -130,3 +132,33 @@ func find_button(node:Node,caption:String)->Button:
 		var found=find_button(child,caption)
 		if found!=null: return found
 	return null
+
+func verify_resumed_match(s):
+	s.new_career("Resume regression")
+	var fixtures=s.fixtures()
+	check(not fixtures.is_empty(),"Fixture available for resume test")
+	if fixtures.is_empty(): return
+	check(s.open_match(fixtures[0]),"Open fixture for old checkpoint")
+	var table=preload("res://table_sim.gd").new()
+	table.rack()
+	var saved_balls:Array=[]
+	for i in range(table.balls.size()):
+		var b=table.balls[i]
+		saved_balls.append({"value":b.value,"x":b.p.x,"y":b.p.y,"live":i<7})
+	s.data.match_snapshot={"balls":saved_balls,"scores":[68,33],"frames":[1,1],"active":1,"phase":2,"nominated":2,"current_break":0,"high_break":[68,33],"shot_count":55,"between_frames":false,"rng_state":str(table.rng.state),"messages":["Old checkpoint"]}
+	s.save_career()
+	var slot=int(s.slot)
+	s.load_slot(slot)
+	s.match_requested=true
+	var match_scene=load("res://Main.tscn").instantiate()
+	root.add_child(match_scene)
+	check(match_scene.frames==[1,1] and match_scene.scores==[68,33],"Old match preserves completed frames and score")
+	check(match_scene.snooker_label.text.contains("2 SNOOKERS"),"New scoreboard active in old saved match")
+	check(s.data.match_snapshot.get("engine_revision","")=="10","Resumed checkpoint uses new engine revision")
+	# Four snookers required, now on yellow, no scoring visit in progress.
+	match_scene.scores=[73,33]
+	match_scene.next_shot()
+	check(match_scene.between_frames and match_scene.frames==[2,1],"Resumed match automatically concedes at four snookers")
+	check(not match_scene.shot_in_progress,"Conceded frame does not play another shot")
+	root.remove_child(match_scene)
+	match_scene.free()

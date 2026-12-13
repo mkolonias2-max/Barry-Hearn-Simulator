@@ -336,8 +336,8 @@ func plan(legal:Array[int],skills:Array,safety_only:bool=false,must_attack:bool=
 	var cue:Vector2=balls[0].p
 	var best:Dictionary={}
 	var quality=-INF
-	var safety=plan_safety(legal,skills,seek_snooker,reply_legal)
-	var safe_value=float(safety.get("utility",-0.65))
+	var safety:Dictionary={}
+	var safe_value=-0.65
 	if not safety_only and not seek_snooker:
 		var candidates=pot_candidates(cue,legal)
 		candidates.sort_custom(func(a,b): return a.difficulty<b.difficulty)
@@ -360,9 +360,14 @@ func plan(legal:Array[int],skills:Array,safety_only:bool=false,must_attack:bool=
 					best["speed"]=speed
 					best["spin"]=effect
 					best["chance"]=chance
-	var threshold=0.27+float(skills[8])/20.0*0.13
-	if must_attack: threshold=0.23
-	if not best.is_empty() and (float(best.chance)>=0.60 or (float(best.chance)>=threshold and quality>=safe_value-0.25)):
+	var threshold=0.26+float(skills[8])/20.0*0.10
+	if must_attack: threshold=0.21
+	# Good scoring chances should not be overridden by a theoretical perfect safety.
+	var attack_clear=not best.is_empty() and float(best.chance)>=0.49
+	if not attack_clear:
+		safety=plan_safety(legal,skills,seek_snooker,reply_legal)
+		safe_value=float(safety.get("utility",-0.65))
+	if not best.is_empty() and (attack_clear or (float(best.chance)>=threshold and quality>=safe_value-0.32)):
 		var routine=float(best.distance)<0.95 and float(best.cut)>0.72 and float(best.path)<1.1
 		var control=float(skills[1] if routine else skills[0])*0.56+float(skills[4])*0.34+float(skills[9])*0.10
 		if reds()==0: control=control*0.8+float(skills[10])*0.2
