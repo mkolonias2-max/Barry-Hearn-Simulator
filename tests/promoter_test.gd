@@ -154,8 +154,20 @@ func verify_resumed_match(s):
 	root.add_child(match_scene)
 	check(match_scene.frames==[1,1] and match_scene.scores==[68,33],"Old match preserves completed frames and score")
 	check(match_scene.snooker_label.text.contains("2 SNOOKERS"),"New scoreboard active in old saved match")
-	check(s.data.match_snapshot.get("engine_revision","")=="10","Resumed checkpoint uses new engine revision")
+	check(s.data.match_snapshot.get("engine_revision","")=="11","Resumed checkpoint uses new engine revision")
+	# The actual resumed match must play a non-potting snooker attempt.
+	match_scene.next_shot()
+	check(match_scene.chasing_snookers,"Trailing striker enters snooker mode")
+	for tick in range(12000):
+		if not match_scene.sim.moving: break
+		match_scene.sim.step()
+	check(match_scene.sim.sunk.is_empty(),"Resumed chaser preserves remaining balls")
+	match_scene.shot_in_progress=false
+	match_scene.resolve_shot()
 	# Four snookers required, now on yellow, no scoring visit in progress.
+	match_scene.phase=2
+	match_scene.active=1
+	match_scene.current_break=0
 	match_scene.scores=[73,33]
 	match_scene.next_shot()
 	check(match_scene.between_frames and match_scene.frames==[2,1],"Resumed match automatically concedes at four snookers")

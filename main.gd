@@ -1,7 +1,7 @@
 extends Node3D
 
 const Sim = preload("res://table_sim.gd")
-const ENGINE_REVISION = "10"
+const ENGINE_REVISION = "11"
 const NAMES = ["Break Builder","Grinder","Long-Pot Ambusher","Technician","Escape Artist","Young Chaos Prodigy"]
 const SKILLS = [
 	[14,18,17,14,16,15,12,10,13,14,15],
@@ -47,6 +47,7 @@ var accumulator = 0.0
 var speed = 4.0
 var overhead = false
 var force_safety = false
+var chasing_snookers = false
 var messages: Array[String] = []
 var seed_value = 0
 var career_match = false
@@ -291,7 +292,9 @@ func update_score():
 		var behind=0 if scores[0]<scores[1] else 1
 		var needed=sim.snookers_required(scores[1-behind]-scores[behind],phase)
 		snooker_label.text="%d POINTS REMAINING" % remaining
-		if needed>0: snooker_label.text+="  •  %s NEEDS %d SNOOKER%s" % [who(behind),needed,"" if needed==1 else "S"]
+		if needed>0:
+			snooker_label.text+="  •  %s NEEDS %d SNOOKER%s" % [who(behind),needed,"" if needed==1 else "S"]
+			if active==behind: snooker_label.text+="  •  SNOOKER MODE"
 	else: snooker_label.text="FRAME COMPLETE"
 	skill_label.text+="   |   Engine r"+ENGINE_REVISION
 	shot_button.disabled = shot_in_progress or match_over
@@ -337,7 +340,8 @@ func next_shot():
 	if phase==0:
 		for i in range(1,sim.balls.size()):
 			if sim.balls[i].live and int(sim.balls[i].value)==(1 if sim.reds()>0 else 2): reply_legal.append(i)
-	var plan=sim.plan(legal,skills,force_safety or shot_count==0,must_attack,seek_snooker,reply_legal)
+	chasing_snookers=seek_snooker
+	var plan=sim.plan(legal,skills,force_safety or shot_count==0 or seek_snooker,must_attack and not seek_snooker,seek_snooker,reply_legal)
 	force_safety = false
 	nominated = sim.balls[plan.i].value
 	var description = "attempts the %s" % BALL_NAMES[nominated] if plan.pot else ("tries to lay a snooker on the %s" % BALL_NAMES[nominated] if seek_snooker else "plays safe / escape on %s" % BALL_NAMES[nominated])
@@ -394,7 +398,9 @@ func resolve_shot():
 		scores[active] += points
 		current_break += points
 		high_break[active] = maxi(high_break[active],current_break)
-		say("%s pots %d points. Break: %d." % [who(active),points,current_break])
+		if chasing_snookers:
+			say("%s accidentally pots %d points during a snooker attempt." % [who(active),points])
+		else: say("%s pots %d points. Break: %d." % [who(active),points,current_break])
 		if phase==1:
 			phase = 0
 		elif phase==0:

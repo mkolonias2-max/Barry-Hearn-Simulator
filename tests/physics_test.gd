@@ -98,5 +98,18 @@ func _initialize():
 	cover.add_ball(1,Vector2(-0.2,-0.7))
 	var two_reds:Array[int]=[1,3]
 	check(cover.snooker_quality(cover.balls[0].p,two_reds)<1.0,"One fully accessible red prevents snooker")
+	# A tempting ball beside a pocket must not be sacrificed by a chaser.
+	var chase=Sim.new()
+	chase.rng.seed=42
+	chase.add_ball(0,Vector2(0,-0.1))
+	chase.add_ball(2,Vector2(0,0.73))
+	chase.add_ball(3,Vector2(-0.5,0.3))
+	chase.add_ball(4,Vector2(0.35,0.45))
+	var yellow:Array[int]=[1]
+	var chase_plan=chase.plan(yellow,[18,18,18,18,18,18,18,18,18,18,18],true,false,true)
+	check(not chase_plan.pot,"Snooker mode forbids deliberate pots")
+	chase.strike(chase_plan.dir,chase_plan.speed,chase_plan.spin)
+	settle(chase)
+	check(chase.first_hit==1 and chase.sunk.is_empty(),"Snooker mode preserves easy yellow and contacts legally")
 	if failures==0: print("Physics checks passed")
 	quit(0 if failures==0 else 1)

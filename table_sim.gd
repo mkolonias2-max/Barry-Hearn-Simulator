@@ -265,6 +265,8 @@ func plan_safety(legal:Array[int],skills:Array,seek_snooker:bool=false,reply_leg
 						balls[i].p=previous
 					candidates.append({"i":i,"dir":aim,"speed":speed,"spin":effect,"pot":false,"dest":dest,"obj":obj,"rating":rating})
 	candidates.sort_custom(func(a,b): return a.rating>b.rating)
+	if seek_snooker:
+		return verified_snooker_safety(candidates,legal,targets,skills)
 	var best:Dictionary={}
 	var best_value=-INF
 	for c in candidates.slice(0,14):
@@ -332,6 +334,53 @@ func snookers_required(deficit:int,phase:int)->int:
 	# Minimum conventional foul count, using the value of the ball on (at least four).
 	return ceili(float(maxi(0,deficit-points_remaining(phase)))/float(maxi(4,phase)))
 
+# Test the real ball trajectories, not just estimated stopping positions.
+# A deliberate snooker attempt must preserve the object balls whenever possible.
+func preview_safety(c:Dictionary,legal:Array[int],targets:Array[int])->Dictionary:
+	var trial=get_script().new()
+	trial.balls=balls.duplicate(true)
+	trial.strike(c.dir,float(c.speed),float(c.spin))
+	for tick in range(3600):
+		if not trial.moving: break
+		trial.step()
+	var legal_contact=legal.has(trial.first_hit) and not trial.moving
+	var no_pot=trial.sunk.is_empty()
+	var cover=trial.snooker_quality(trial.balls[0].p,targets) if trial.balls[0].live else 0.0
+	var distance=0.0
+	if legal_contact: distance=trial.balls[0].p.distance_to(trial.balls[trial.first_hit].p)
+	return {"legal":legal_contact,"no_pot":no_pot,"cover":cover,"distance":distance,"sunk_count":trial.sunk.size()}
+
+func verified_snooker_safety(candidates:Array,legal:Array[int],targets:Array[int],skills:Array)->Dictionary:
+	# Include gentle containing shots, even if the rough ranking prefers distance.
+	var shortlist:Array=candidates.slice(0,12)
+	var gentle=candidates.duplicate()
+	gentle.sort_custom(func(a,b): return float(a.speed)<float(b.speed))
+	for c in gentle.slice(0,10):
+		if not shortlist.has(c): shortlist.append(c)
+	var best:Dictionary={}
+	var fallback:Dictionary={}
+	var best_value=-INF
+	var fallback_value=-INF
+	for candidate in shortlist:
+		var c:Dictionary=candidate.duplicate()
+		# Apply the player's cueing error before previewing; do not perturb again.
+		c.dir=Vector2(c.dir).rotated(rng.randfn(0,0.00014*(21-float(skills[7]))))
+		var result=preview_safety(c,legal,targets)
+		var value=float(result.cover)*5.0+float(result.distance)*0.12
+		if result.legal and result.no_pot and value>best_value:
+			best=c
+			best_value=value
+		var fallback_score=value+(4.0 if result.legal else 0.0)-float(result.sunk_count)*6.0
+		if fallback_score>fallback_value:
+			fallback=c
+			fallback_value=fallback_score
+	if not best.is_empty():
+		best["verified_no_pot"]=true
+		best["utility"]=best_value
+		return best
+	# A snookered striker may need an escape; never convert that into a pot attempt.
+	return fallback
+
 func plan(legal:Array[int],skills:Array,safety_only:bool=false,must_attack:bool=false,seek_snooker:bool=false,reply_legal:Array[int]=[])->Dictionary:
 	var cue:Vector2=balls[0].p
 	var best:Dictionary={}
@@ -383,7 +432,7 @@ func plan(legal:Array[int],skills:Array,safety_only:bool=false,must_attack:bool=
 		var spin_error=(20.0-float(skills[2]+skills[3])*0.5)*0.009
 		return {"i":best.i,"dir":Vector2(best.aim).rotated(angle),"speed":best.speed*clampf(1.0+rng.randfn(0,0.004+(20.0-float(skills[2]))*0.0008),0.94,1.06),"spin":clampf(best.spin+rng.randfn(0,spin_error),-1.0,1.0),"pot":true}
 	if not safety.is_empty():
-		safety.dir=Vector2(safety.dir).rotated(rng.randfn(0,0.00014*(21-float(skills[7]))))
+		if not seek_snooker: safety.dir=Vector2(safety.dir).rotated(rng.randfn(0,0.00014*(21-float(skills[7]))))
 		return safety
 	# Escape off one cushion: validate both legs, account for cushion loss.
 	for i in legal:
