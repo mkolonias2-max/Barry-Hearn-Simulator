@@ -283,8 +283,9 @@ func scouting():
 	elif int(Promoter.data.blocked_intake_year)==Promoter.year()+1: text(p,"Next season’s intake is forfeited.",20,GOLD)
 	for id in Promoter.data.prospects:
 		var a=Promoter.player(id)
-		var signed=Promoter.data.contracts.has(str(id))
-		player_row(body,id,"Age %d  •  %s" % [Promoter.age(id),"Signed" if signed else "Academy prospect"])
+		var signed=Promoter.data.contracts.has(str(int(id)))
+		var blocker=Promoter.signing_block_reason(int(id))
+		player_row(body,int(id),"Age %d  •  %s" % [Promoter.age(int(id)),"Signed" if signed else ("Available for an offer" if blocker.is_empty() else blocker)])
 
 func stable():
 	var p=card(body)
@@ -349,12 +350,13 @@ func player_detail():
 		var annual=spin(b,"Annual guarantee (£)",5000,350000,5000,25000 if not p.pro else 100000)
 		var commission=spin(b,"Prize commission (%)",5,40,1,15)
 		if not p.pro and int(Promoter.data.signings)==1: muted(b,"Signing this second prospect forfeits next year’s intake.")
-		if Promoter.signed_ids().size()>=10: muted(b,"Stable full. Release a player before signing.")
+		var blocker=Promoter.signing_block_reason(id)
+		if not blocker.is_empty(): text(b,blocker,18,GOLD,true)
 		var submit=button(b,"Submit offer",func():
 			status=Promoter.offer(id,int(term.value),int(annual.value),int(commission.value))
 			show_page("Player")
 		,true)
-		submit.disabled=Promoter.signed_ids().size()>=10 or (not p.pro and (not Promoter.data.prospects.has(id) or int(Promoter.data.signings)>=Promoter.sign_limit()))
+		submit.disabled=not blocker.is_empty()
 	if signed:
 		var train=card(body)
 		title(train,"Individual development")

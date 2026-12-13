@@ -173,12 +173,39 @@ func signed_ids()->Array:
 func sign_limit()->int:
 	return 0 if year()==int(data.blocked_intake_year) else 2
 
-func offer(id:int,years:int,annual:int,commission:int)->String:
-	var p=player(id)
+func is_shortlisted(id:int)->bool:
+	for candidate in data.prospects:
+		if int(candidate)==id: return true
+	return false
+
+func signing_block_reason(id:int)->String:
+	if id<0 or id>=data.players.size(): return "Player unavailable."
 	if data.contracts.has(str(id)): return "Already represented."
 	if data.contracts.size()>=10: return "Stable is full (10 players)."
+	if not bool(player(id).pro):
+		if sign_limit()==0: return "This year's intake is forfeited."
+		if not is_shortlisted(id): return "Player is not on this year's shortlist."
+		if int(data.signings)>=sign_limit(): return "Both intake signings have been used."
+	return ""
+
+func normalize_saved_ids():
+	var shortlist:Array=[]
+	for candidate in data.prospects:
+		var id=int(candidate)
+		if id>=0 and id<data.players.size() and not shortlist.has(id): shortlist.append(id)
+	data.prospects=shortlist
+	for i in range(data.players.size()):
+		data.players[i].id=i
+	if not data.event.is_empty():
+		data.event.draw=data.event.draw.map(func(v): return int(v))
+	for key in ["a","b"]:
+		if data.fixture.has(key): data.fixture[key]=int(data.fixture[key])
+
+func offer(id:int,years:int,annual:int,commission:int)->String:
+	var blocker=signing_block_reason(id)
+	if not blocker.is_empty(): return blocker
+	var p=player(id)
 	var youth=not bool(p.pro)
-	if youth and (not data.prospects.has(id) or int(data.signings)>=sign_limit()): return "No intake signing available."
 	var minimum=roundi(average(id)*180.0) if youth else roundi(average(id)*average(id)*12.0)
 	var burden=float(minimum)*(1.0+maxi(0,years-3)*0.065+maxi(0,commission-12)*0.022)
 	if annual<burden: return "Offer rejected. Increase the annual guarantee or reduce the commission/term."
@@ -268,6 +295,7 @@ func release_player(id:int)->String:
 	return "Player released. Stable place available."
 
 func migrate():
+	normalize_saved_ids()
 	if not data.has("renewal_offers"): data["renewal_offers"]={}
 	if int(data.get("systems_version",0))>=2:
 		generate_renewals()

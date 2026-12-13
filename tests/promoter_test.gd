@@ -16,8 +16,24 @@ func run():
 	check(s.data.opportunities.is_empty(),"No forced opening business action")
 	var id=int(s.data.prospects[0])
 	var other=int(s.data.prospects[1])
-	check(s.offer(id,3,30000,15).begins_with("Accepted"),"Sign first prospect")
+	# Real-world regression: close/reopen the app before recruiting.
+	s.save_career()
+	s.load_slot(1)
+	check(s.signing_block_reason(id).is_empty(),"First prospect eligible after JSON reload")
+	check(s.signing_block_reason(other).is_empty(),"Second prospect eligible after JSON reload")
+	var scout_ui=load("res://Manager.tscn").instantiate()
+	root.add_child(scout_ui)
+	scout_ui.selected_player=id
+	scout_ui.show_page("Player")
+	var offer_button=find_button(scout_ui,"Submit offer")
+	check(offer_button!=null and not offer_button.disabled,"Offer button enabled after reload")
+	if offer_button!=null and not offer_button.disabled: offer_button.pressed.emit()
+	check(s.data.contracts.has(str(id)),"First prospect signed using actual offer button")
+	root.remove_child(scout_ui)
+	scout_ui.free()
 	check(s.data.training.has(str(id)),"Automatic coaching assigned")
+	s.load_slot(1)
+	check(s.signing_block_reason(other).is_empty(),"Second prospect still eligible after first signing and reload")
 	check(s.offer(other,3,30000,15).begins_with("Accepted"),"Sign second without XP")
 	check(s.data.blocked_intake_year==2,"Second signing forfeits next intake")
 	check(s.set_sparring(id,other)=="Sparring arranged.","Stable sparring")
@@ -107,3 +123,10 @@ func run():
 	check(s.signed_ids().size()==9 and s.data.turn==53,"Imported state preserved")
 	if failures==0: print("Promoter checks passed")
 	quit(0 if failures==0 else 1)
+
+func find_button(node:Node,caption:String)->Button:
+	if node is Button and node.text==caption: return node
+	for child in node.get_children():
+		var found=find_button(child,caption)
+		if found!=null: return found
+	return null
