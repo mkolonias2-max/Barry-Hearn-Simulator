@@ -231,9 +231,10 @@ func predict_object(c:Dictionary,speed:float)->Vector2:
 		if abs(p.y)>W-R: p.y=sign(p.y)*(2.0*(W-R)-abs(p.y))
 	return p.clamp(Vector2(-L+R,-W+R),Vector2(L-R,W-R))
 
-func plan_safety(legal:Array[int],skills:Array)->Dictionary:
+func plan_safety(legal:Array[int],skills:Array,seek_snooker:bool=false,reply_legal:Array[int]=[])->Dictionary:
 	var cue:Vector2=balls[0].p
 	var candidates:Array=[]
+	var targets=reply_legal if not reply_legal.is_empty() else legal
 	for i in legal:
 		var p:Vector2=balls[i].p
 		var direct=(p-cue).normalized()
@@ -243,7 +244,7 @@ func plan_safety(legal:Array[int],skills:Array)->Dictionary:
 			if abs(ghost.x)>L-R or abs(ghost.y)>W-R or not clear_path(cue,ghost,0,i): continue
 			var aim=(ghost-cue).normalized()
 			var distance=cue.distance_to(ghost)
-			for energy in [0.35,1.0,2.1,3.8]:
+			for energy in [0.08,0.18,0.35,0.65,1.0,2.1,3.8]:
 				var speed=sqrt(2.0*DRAG*(distance+energy))+0.04
 				var c={"i":i,"ghost":ghost,"out":n,"aim":aim,"cut":aim.dot(n),"distance":distance}
 				if float(c.cut)<0.10: continue
@@ -257,6 +258,11 @@ func plan_safety(legal:Array[int],skills:Array)->Dictionary:
 						if dest.distance_to(hole)<0.13: rating-=3.0
 						if obj.distance_to(hole)<0.10: rating-=1.5
 					if abs(dest.x)>L-0.14 or abs(dest.y)>W-0.14: rating+=0.18
+					if seek_snooker:
+						var previous:Vector2=balls[i].p
+						balls[i].p=obj
+						rating+=snooker_quality(dest,targets)*4.0
+						balls[i].p=previous
 					candidates.append({"i":i,"dir":aim,"speed":speed,"spin":effect,"pot":false,"dest":dest,"obj":obj,"rating":rating})
 	candidates.sort_custom(func(a,b): return a.rating>b.rating)
 	var best:Dictionary={}
@@ -265,9 +271,10 @@ func plan_safety(legal:Array[int],skills:Array)->Dictionary:
 		var i=int(c.i)
 		var old:Vector2=balls[i].p
 		balls[i].p=c.obj
-		var reply=best_reply(c.dest,legal,skills)
+		var reply=best_reply(c.dest,targets,skills)
+		var snooker=snooker_quality(c.dest,targets) if seek_snooker else 0.0
 		balls[i].p=old
-		var value=float(c.rating)*0.20-reply*1.35
+		var value=float(c.rating)*0.20-reply*1.35+snooker*2.0
 		if value>best_value:
 			best_value=value
 			best=c.duplicate()
@@ -277,13 +284,54 @@ func plan_safety(legal:Array[int],skills:Array)->Dictionary:
 		return best
 	return {}
 
-func plan(legal:Array[int],skills:Array,safety_only:bool=false,must_attack:bool=false)->Dictionary:
+# A snooker requires both extreme edges of every ball on to be obstructed
+# by balls not on. Reward proximity to a blocking ball as well as full cover.
+func snooker_quality(cue:Vector2,legal:Array[int])->float:
+	var clear_edges=0
+	var edges=0
+	var nearest_cover=INF
+	for i in legal:
+		if i<1 or i>=balls.size() or not balls[i].live: continue
+		var p:Vector2=balls[i].p
+		var delta=p-cue
+		if delta.length()<2.0*R: return 0.0
+		var normal=delta.normalized().orthogonal()
+		for side in [-1.0,1.0]:
+			edges+=1
+			var edge=p+normal*R*2.0*side
+			var ray=edge-cue
+			var blocked=false
+			for j in range(1,balls.size()):
+				if j==i or legal.has(j) or not balls[j].live: continue
+				var fraction=(Vector2(balls[j].p)-cue).dot(ray)/maxf(0.000001,ray.length_squared())
+				if fraction<=0.0 or fraction>=1.0: continue
+				if Vector2(balls[j].p).distance_to(cue+ray*fraction)<2.0*R:
+					blocked=true
+					nearest_cover=minf(nearest_cover,cue.distance_to(balls[j].p))
+			if not blocked: clear_edges+=1
+	if edges==0: return 0.0
+	var cover=1.0-float(clear_edges)/edges
+	return cover*0.65+(0.35 if clear_edges==0 else 0.0)+clampf(0.15-nearest_cover,0.0,0.1)
+
+func points_remaining(phase:int)->int:
+	if phase==0: return reds()*8+34
+	if phase==1: return reds()*8+27
+	var points=0
+	for b in balls:
+		if b.live and int(b.value)>=phase: points+=int(b.value)
+	return points
+
+func snookers_required(deficit:int,phase:int)->int:
+	# Minimum conventional foul count, using the value of the ball on (at least four).
+	return ceili(float(maxi(0,deficit-points_remaining(phase)))/float(maxi(4,phase)))
+
+func plan(legal:Array[int],skills:Array,safety_only:bool=false,must_attack:bool=false,seek_snooker:bool=false,reply_legal:Array[int]=[])->Dictionary:
 	var cue:Vector2=balls[0].p
 	var best:Dictionary={}
 	var quality=-INF
-	var safety=plan_safety(legal,skills)
+	var safety=plan_safety(legal,skills,seek_snooker,reply_legal)
 	var safe_value=float(safety.get("utility",-0.65))
-	if not safety_only:
+	if not safety_only and not seek_snooker:
 		var candidates=pot_candidates(cue,legal)
 		candidates.sort_custom(func(a,b): return a.difficulty<b.difficulty)
 		for c in candidates.slice(0,10):
@@ -296,18 +344,18 @@ func plan(legal:Array[int],skills:Array,safety_only:bool=false,must_attack:bool=
 				var predicted=predicted_cue(c,speed,effect)
 				var position=position_quality(predicted,targets,c.i) if not targets.is_empty() else 0.65
 				var miss_risk=best_reply(predicted,legal,skills)
-				var value=chance*(1.0+position*0.8)-(1.0-chance)*(0.65+miss_risk*1.5)
+				var value=chance*(1.7+position*1.1)-(1.0-chance)*(0.45+miss_risk*0.85)
 				# Tactical players require a stronger reason to risk leaving an easy starter.
-				value-=float(skills[8])/20.0*(1.0-chance)*0.20
+				value-=float(skills[8])/20.0*(1.0-chance)*0.13
 				if value>quality:
 					quality=value
 					best=c.duplicate()
 					best["speed"]=speed
 					best["spin"]=effect
 					best["chance"]=chance
-	var threshold=0.43+float(skills[8])/20.0*0.16
-	if must_attack: threshold=0.34
-	if not best.is_empty() and (float(best.chance)>=0.84 or (float(best.chance)>=threshold and quality>=safe_value-0.16)):
+	var threshold=0.27+float(skills[8])/20.0*0.13
+	if must_attack: threshold=0.23
+	if not best.is_empty() and (float(best.chance)>=0.60 or (float(best.chance)>=threshold and quality>=safe_value-0.25)):
 		var routine=float(best.distance)<0.95 and float(best.cut)>0.72 and float(best.path)<1.1
 		var control=float(skills[1] if routine else skills[0])*0.56+float(skills[4])*0.34+float(skills[9])*0.10
 		if reds()==0: control=control*0.8+float(skills[10])*0.2

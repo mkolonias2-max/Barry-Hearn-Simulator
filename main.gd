@@ -281,6 +281,12 @@ func update_score():
 	var target = "colour" if phase==0 else BALL_NAMES[phase]
 	status_label.text = "Best of %d   •   %s   •   %s on   •   Break %d   •   %d reds" % [target_frames*2-1,who(active),target,current_break,sim.reds()]
 	skill_label.text = "%s vs %s   |   Highest breaks %d / %d" % [who(0) if career_match else NAMES[selected[0]],who(1) if career_match else NAMES[selected[1]],high_break[0],high_break[1]]
+	if not between_frames and not match_over:
+		var remaining=sim.points_remaining(phase)
+		var behind=0 if scores[0]<scores[1] else 1
+		var needed=sim.snookers_required(scores[1-behind]-scores[behind],phase)
+		skill_label.text+="   |   %d points remaining" % remaining
+		if needed>0: skill_label.text+="   |   %s needs %d snooker%s" % [who(behind),needed,"" if needed==1 else "s"]
 	shot_button.disabled = shot_in_progress or match_over
 	safety_button.disabled = career_match or shot_in_progress or between_frames or match_over or active!=0
 	if career_match: return_button.disabled=shot_in_progress
@@ -312,12 +318,22 @@ func next_shot():
 		finish_frame()
 		return
 	var skills: Array = career_skills[active] if career_match else SKILLS[selected[active]]
-	var remaining = sim.reds()*8+27 if phase<=1 else int((phase+7)*(8-phase)/2)
-	var must_attack = scores[1-active]-scores[active]>remaining*0.7 and scores[1-active]-scores[active]<=remaining
-	var plan = sim.plan(legal,skills,force_safety or shot_count==0,must_attack)
+	if check_concession(): 
+		checkpoint()
+		return
+	var remaining=sim.points_remaining(phase)
+	var deficit=scores[1-active]-scores[active]
+	var seek_snooker=sim.snookers_required(deficit,phase)>0 and phase!=0
+	var must_attack=deficit>remaining*0.55 and deficit<=remaining
+	# On a colour after a red, the opponent's next ball is a red (or yellow).
+	var reply_legal:Array[int]=[]
+	if phase==0:
+		for i in range(1,sim.balls.size()):
+			if sim.balls[i].live and int(sim.balls[i].value)==(1 if sim.reds()>0 else 2): reply_legal.append(i)
+	var plan=sim.plan(legal,skills,force_safety or shot_count==0,must_attack,seek_snooker,reply_legal)
 	force_safety = false
 	nominated = sim.balls[plan.i].value
-	var description = "attempts the %s" % BALL_NAMES[nominated] if plan.pot else "plays safe / escape on %s" % BALL_NAMES[nominated]
+	var description = "attempts the %s" % BALL_NAMES[nominated] if plan.pot else ("tries to lay a snooker on the %s" % BALL_NAMES[nominated] if seek_snooker else "plays safe / escape on %s" % BALL_NAMES[nominated])
 	say("%s %s." % [who(active),description])
 	sim.strike(plan.dir,plan.speed,plan.spin)
 	shot_in_progress = true
@@ -391,13 +407,29 @@ func resolve_shot():
 		end_visit()
 		phase = 1 if sim.reds()>0 else (2 if phase<=1 else phase)
 	# A final-black foul ends the frame, unless scores are tied.
-	if phase==7 and foul>0:
+	if on==7 and phase==7 and foul>0:
 		if scores[0]!=scores[1]:
 			finish_frame()
 			return
 		say("Scores level — black remains in play.")
+	if check_concession(): return
+	if not between_frames and not match_over and not sim.balls.is_empty():
+		var targets:Array[int]=[]
+		for i in range(1,sim.balls.size()):
+			if sim.balls[i].live and (int(sim.balls[i].value)==phase or (phase==0 and int(sim.balls[i].value)>1)): targets.append(i)
+		if not targets.is_empty() and sim.snooker_quality(sim.balls[0].p,targets)>=1.0: say("%s is snookered." % who(active))
 	sync_meshes()
 	update_score()
+
+func check_concession()->bool:
+	if between_frames or match_over: return false
+	var behind=0 if scores[0]<scores[1] else 1
+	var needed=sim.snookers_required(scores[1-behind]-scores[behind],phase)
+	if needed>=4:
+		say("%s concedes — %d snookers required." % [who(behind),needed])
+		finish_frame()
+		return true
+	return false
 
 func end_visit():
 	current_break = 0
