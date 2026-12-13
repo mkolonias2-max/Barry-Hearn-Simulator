@@ -517,7 +517,8 @@ func select_attack(legal:Array[int],skills:Array,phase:int,in_break:bool)->Dicti
 	var candidates=pot_candidates(cue,legal)
 	var options:Array=[]
 	var split_options:Array=[]
-	var packed:Array[int]=packed_reds() if phase==0 else []
+	var packed:Array[int]=[]
+	if phase==0: packed=packed_reds()
 	var open_before=open_red_count() if not packed.is_empty() else 0
 	var need=clampf((6.0-float(open_before))/5.0,0.0,1.0) if packed.size()>=2 else 0.0
 	# A nearly intact pack merits development even if some outside reds have pocket routes.
