@@ -425,7 +425,12 @@ func check_concession()->bool:
 	if between_frames or match_over: return false
 	var behind=0 if scores[0]<scores[1] else 1
 	var needed=sim.snookers_required(scores[1-behind]-scores[behind],phase)
-	if needed>=4:
+	if phase==7 and absi(scores[0]-scores[1])>7 and (active==behind or current_break==0):
+		say("Only black remains; the frame is decided.")
+		finish_frame()
+		return true
+	# Allow a scoring visit to finish, including centuries and maximum attempts.
+	if needed>=4 and (active==behind or current_break==0):
 		say("%s concedes — %d snookers required." % [who(behind),needed])
 		finish_frame()
 		return true

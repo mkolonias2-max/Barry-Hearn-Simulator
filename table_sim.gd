@@ -284,34 +284,41 @@ func plan_safety(legal:Array[int],skills:Array,seek_snooker:bool=false,reply_leg
 		return best
 	return {}
 
-# A snooker requires both extreme edges of every ball on to be obstructed
-# by balls not on. Reward proximity to a blocking ball as well as full cover.
+# A ball on is fully accessible only when both extreme edges are unobstructed.
+# Use tangent rays for the cue ball's center, with the combined ball radius.
 func snooker_quality(cue:Vector2,legal:Array[int])->float:
-	var clear_edges=0
-	var edges=0
+	var covered_balls=0
+	var total=0
+	var blocked_edges=0
 	var nearest_cover=INF
 	for i in legal:
 		if i<1 or i>=balls.size() or not balls[i].live: continue
 		var p:Vector2=balls[i].p
 		var delta=p-cue
-		if delta.length()<2.0*R: return 0.0
-		var normal=delta.normalized().orthogonal()
+		var distance=delta.length()
+		if distance<=R*2.0: return 0.0
+		total+=1
+		var angle=asin(clampf(R*2.0/distance,0.0,1.0))
+		var tangent_length=sqrt(maxf(0.0,distance*distance-4.0*R*R))
+		var ball_blocked=false
 		for side in [-1.0,1.0]:
-			edges+=1
-			var edge=p+normal*R*2.0*side
-			var ray=edge-cue
+			var direction=delta.normalized().rotated(angle*side)
 			var blocked=false
 			for j in range(1,balls.size()):
 				if j==i or legal.has(j) or not balls[j].live: continue
-				var fraction=(Vector2(balls[j].p)-cue).dot(ray)/maxf(0.000001,ray.length_squared())
-				if fraction<=0.0 or fraction>=1.0: continue
-				if Vector2(balls[j].p).distance_to(cue+ray*fraction)<2.0*R:
+				var offset=Vector2(balls[j].p)-cue
+				var along=offset.dot(direction)
+				if along<=0.0 or along>=tangent_length: continue
+				if (offset-direction*along).length()<2.0*R:
 					blocked=true
-					nearest_cover=minf(nearest_cover,cue.distance_to(balls[j].p))
-			if not blocked: clear_edges+=1
-	if edges==0: return 0.0
-	var cover=1.0-float(clear_edges)/edges
-	return cover*0.65+(0.35 if clear_edges==0 else 0.0)+clampf(0.15-nearest_cover,0.0,0.1)
+					nearest_cover=minf(nearest_cover,offset.length())
+			if blocked:
+				ball_blocked=true
+				blocked_edges+=1
+		if ball_blocked: covered_balls+=1
+	if total==0: return 0.0
+	if covered_balls==total: return 1.0+clampf(0.15-nearest_cover,0.0,0.1)
+	return float(covered_balls)/total*0.60+float(blocked_edges)/(2.0*total)*0.25
 
 func points_remaining(phase:int)->int:
 	if phase==0: return reds()*8+34

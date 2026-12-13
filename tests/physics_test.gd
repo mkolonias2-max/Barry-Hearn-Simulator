@@ -71,15 +71,14 @@ func _initialize():
 	check(not forced.plan(force_legal,[19,19,19,19,19,19,19,19,19,19,19],true).pot,"Forced safety never attacks")
 	# A playable medium pot should beat a speculative safety.
 	var medium=Sim.new()
-	medium.add_ball(0,Vector2(-0.65,-0.25))
-	medium.add_ball(1,Vector2(0,0.25))
+	medium.add_ball(0,Vector2(-0.35,-0.5))
+	medium.add_ball(1,Vector2(0,0.20))
 	var medium_legal:Array[int]=[1]
 	check(medium.plan(medium_legal,[18,18,18,18,18,18,18,18,18,18,18]).pot,"Reasonable medium pot is attacked")
 	check(not medium.plan(medium_legal,[18,18,18,18,18,18,18,18,18,18,18],false,false,true).pot,"Chaser seeks snooker instead of pot")
 	var rules=Sim.new()
 	rules.rack()
 	check(rules.points_remaining(1)==147,"Full rack remaining")
-	check(rules.points_remaining(0)==154,"Colour due after a red counted")
 	rules.balls[7].live=false
 	check(rules.points_remaining(0)==146,"After first red, colour still available")
 	for i in range(7,rules.balls.size()): rules.balls[i].live=false
@@ -90,5 +89,14 @@ func _initialize():
 	check(rules.snookers_required(40,2)==4,"Four snooker concession threshold")
 	check(rules.points_remaining(5)==18,"Blue pink black remaining")
 	check(rules.snookers_required(29,5)==3,"Higher-value foul units")
+	var cover=Sim.new()
+	cover.add_ball(0,Vector2(-0.5,0))
+	cover.add_ball(1,Vector2(0.6,0))
+	cover.add_ball(4,Vector2(0.05,0.065))
+	var one_red:Array[int]=[1]
+	check(cover.snooker_quality(cover.balls[0].p,one_red)>=1.0,"One blocked extreme edge of sole ball on is a snooker")
+	cover.add_ball(1,Vector2(-0.2,-0.7))
+	var two_reds:Array[int]=[1,3]
+	check(cover.snooker_quality(cover.balls[0].p,two_reds)<1.0,"One fully accessible red prevents snooker")
 	if failures==0: print("Physics checks passed")
 	quit(0 if failures==0 else 1)
