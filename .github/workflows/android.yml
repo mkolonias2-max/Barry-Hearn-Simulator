@@ -28,20 +28,25 @@ jobs:
         with:
           packages: 'platform-tools'
           log-accepted-android-sdk-licenses: 'false'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/hearn-debug.keystore
+          key: barry-hearn-debug-signing-v1
       - name: Configure SDK and debug signing
         run: |
           set -eux
           sdkmanager --install "build-tools;35.0.0" "platforms;android-35"
           mkdir -p "$HOME/.android" "$HOME/.config/godot"
-          rm -f "$HOME/.android/debug.keystore"
-          keytool -genkeypair -noprompt -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          if [ ! -f "$HOME/.android/hearn-debug.keystore" ]; then
+            keytool -genkeypair -noprompt -keystore "$HOME/.android/hearn-debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
           cat > "$HOME/.config/godot/editor_settings-4.4.tres" <<EOF
           [gd_resource type="EditorSettings" format=3]
 
           [resource]
           export/android/java_sdk_path = "$JAVA_HOME"
           export/android/android_sdk_path = "$ANDROID_HOME"
-          export/android/debug_keystore = "$HOME/.android/debug.keystore"
+          export/android/debug_keystore = "$HOME/.android/hearn-debug.keystore"
           export/android/debug_keystore_user = "androiddebugkey"
           export/android/debug_keystore_pass = "android"
           EOF

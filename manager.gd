@@ -360,7 +360,15 @@ func business():
 	var p=card(body)
 	title(p,"Commercial decisions")
 	muted(p,"One promotional or business decision per fortnight. Costs and uncertain returns resolve on advance.")
-	if not Promoter.data.action.is_empty(): text(p,"Scheduled: "+Promoter.data.action.name,22,MINT)
+	if not Promoter.data.action.is_empty():
+		text(p,"Scheduled: "+Promoter.data.action.name,22,MINT)
+		button(p,"Cancel scheduled action",func(): Promoter.cancel_action(); show_page("Business"))
+	var month=card(body)
+	title(month,"Upcoming month")
+	for offset in range(2):
+		var absolute=int(Promoter.data.turn)+offset
+		var e=Promoter.calendar_at(absolute)
+		muted(month,"Fortnight %02d  •  %s" % [(absolute-1)%26+1,"No event" if e.is_empty() else e.name])
 	for i in range(Promoter.action_options().size()):
 		var a=Promoter.action_options()[i]
 		var c=card(body)
@@ -385,6 +393,10 @@ func tour():
 		if not Promoter.data.fixture.is_empty():
 			button(p,"Resume saved match",func(): Promoter.match_requested=true; get_tree().change_scene_to_file("res://Main.tscn"),true)
 		var fixtures=Promoter.fixtures()
+		var resolve=button(p,"Resolve this round only  ›",func():
+			if Promoter.resolve_current_round(): show_page("Tour")
+		,true)
+		resolve.disabled=fixtures.is_empty() or not Promoter.data.fixture.is_empty()
 		fixtures.sort_custom(func(a,b):
 			var aa=Promoter.data.contracts.has(str(a.a)) or Promoter.data.contracts.has(str(a.b))
 			var bb=Promoter.data.contracts.has(str(b.a)) or Promoter.data.contracts.has(str(b.b))

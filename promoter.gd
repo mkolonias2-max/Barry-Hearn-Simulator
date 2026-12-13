@@ -230,6 +230,10 @@ func finish_training():
 func action_options()->Array:
 	return [{"name":"Promoted night","cost":25000,"description":"Small live event • ticket revenue and reputation"},{"name":"Televised showcase","cost":80000,"description":"Higher risk • television leverage and visibility"},{"name":"TV negotiations","cost":10000,"description":"Pitch a broadcast package based on your leverage"},{"name":"Sponsorship pitch","cost":5000,"description":"Secure commercial backing if reputation is strong"},{"name":"Academy investment","cost":30000,"description":"Develop reputation and scouting experience"},{"name":"Rest / administration","cost":0,"description":"Reduce heat and protect the balance sheet"}]
 
+func cancel_action():
+	data.action={}
+	save_career()
+
 func choose_action(index:int)->bool:
 	if not data.action.is_empty(): return false
 	var a:Dictionary=action_options()[index]
@@ -423,6 +427,13 @@ func resolve_round():
 		e.draw=next
 		e.round=r+1
 		e.played={}
+
+func resolve_current_round()->bool:
+	if not data.fixture.is_empty() or data.event.is_empty(): return false
+	if round_start(data.event.info,int(data.event.round))>int(data.turn): return false
+	resolve_round()
+	save_career()
+	return true
 
 func advance()->bool:
 	if not data.fixture.is_empty(): return false
