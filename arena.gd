@@ -170,7 +170,7 @@ func rail(p:Vector3,length:float,side:int,ends:bool):
 	var root=Node3D.new()
 	add_child(root)
 	root.position=p
-	if ends: root.rotation.y=-PI*0.5
+	if ends: root.rotation.y=PI*0.5
 	# Local +Z points away from the table on the positive side.
 	box(Vector3(0,-0.035,side*0.068),Vector3(length,0.14,0.15),wood,root)
 	box(Vector3(0,0.051,side*0.067),Vector3(length,0.026,0.14),wood,root)
@@ -277,6 +277,7 @@ func instances(mesh:Mesh,positions:Array[Vector3],m:Material,colors:Array[Color]
 	var mm=MultiMesh.new()
 	mm.transform_format=MultiMesh.TRANSFORM_3D
 	mm.use_colors=not colors.is_empty()
+	if not colors.is_empty() and m is StandardMaterial3D: m.vertex_color_use_as_albedo=true
 	mm.mesh=mesh
 	mm.instance_count=positions.size()
 	for i in range(positions.size()):

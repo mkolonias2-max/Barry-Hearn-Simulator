@@ -126,7 +126,7 @@ func make_ui():
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	top.offset_bottom = 128
 	var top_style=StyleBoxFlat.new()
-	top_style.bg_color=Color("e8101c26")
+	top_style.bg_color=Color("101c26e8")
 	top.add_theme_stylebox_override("panel",top_style)
 	var topcol = VBoxContainer.new()
 	topcol.add_theme_constant_override("separation",1)
@@ -160,7 +160,7 @@ func make_ui():
 	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	bottom.offset_top = -123
 	var bottom_style=StyleBoxFlat.new()
-	bottom_style.bg_color=Color("ed101c26")
+	bottom_style.bg_color=Color("101c26ed")
 	bottom.add_theme_stylebox_override("panel",bottom_style)
 	var col = VBoxContainer.new()
 	col.add_theme_constant_override("separation",2)

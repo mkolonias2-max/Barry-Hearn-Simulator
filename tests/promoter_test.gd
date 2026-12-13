@@ -109,6 +109,17 @@ func run():
 	for i in range(8):
 		check(s.offer(i,1,350000,5).begins_with("Accepted"),"Fill stable")
 	check(s.signed_ids().size()==10,"Stable reaches cap")
+	var roster_ui=load("res://Manager.tscn").instantiate()
+	root.add_child(roster_ui)
+	roster_ui.show_page("Stable")
+	check(not roster_ui.body.get_parent() is ScrollContainer,"Stable uses non-scrolling workspace")
+	var roster_panel=roster_ui.body.get_child(0).get_child(0)
+	var visible_rows=0
+	for child in roster_panel.get_children():
+		if child is Button and str(child.name).begins_with("StablePlayer"): visible_rows+=1
+	check(visible_rows==10,"All ten stable rows created")
+	root.remove_child(roster_ui)
+	roster_ui.free()
 	check(s.offer(8,1,350000,5)=="Stable is full (10 players).","Eleventh player blocked")
 	s.data.cash=10000000
 	var before=int(s.data.cash)
