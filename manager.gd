@@ -133,7 +133,7 @@ func shell():
 	var spacer=Control.new()
 	spacer.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	sidebar.add_child(spacer)
-	muted(sidebar,"v0.1.12  /  SLOT %d" % Promoter.slot)
+	muted(sidebar,"v0.1.13  /  SLOT %d" % Promoter.slot)
 	var main=column(all)
 	grow(main)
 	header=row(main)
@@ -157,7 +157,10 @@ func shell():
 	if not status.is_empty(): text(main,status,16,GOLD,true)
 	var sep2=HSeparator.new()
 	main.add_child(sep2)
-	content=scroll(main)
+	if page=="Stable":
+		content=column(main)
+		content.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	else: content=scroll(main)
 	body=content
 
 func show_page(p:String):
@@ -186,7 +189,7 @@ func show_saves():
 	for side in ["top","bottom","left","right"]: margin.add_theme_constant_override("margin_"+side,36)
 	var v=column(margin)
 	text(v,"BARRY HEARN SIMULATOR",43,MINT)
-	muted(v,"Build a stable. Develop champions. Transform the sport.  •  v0.1.12")
+	muted(v,"Build a stable. Develop champions. Transform the sport.  •  v0.1.13")
 	var cards=row(v)
 	for n in range(1,4):
 		var p=card(cards)
@@ -289,12 +292,60 @@ func scouting():
 
 func stable():
 	var p=card(body)
-	title(p,"Your represented players")
-	muted(p,"%d / 10 represented • Players propose extensions before expiry." % Promoter.signed_ids().size())
-	if Promoter.signed_ids().is_empty(): muted(p,"No signed players yet. Visit Scouting or Rankings.")
-	for id in Promoter.signed_ids():
-		var c=Promoter.data.contracts[str(id)]
-		player_row(body,id,"World #%d  •  %s/year  •  %d%% commission  •  %d turns remaining%s" % [Promoter.rank_of(id),Promoter.money(int(c.annual)),c.commission,int(c.end)-int(Promoter.data.turn),"  •  EXTENSION OFFER" if Promoter.data.renewal_offers.has(str(id)) and not Promoter.data.renewal_offers[str(id)].declined else ""])
+	p.add_theme_constant_override("separation",3)
+	var summary=row(p)
+	var heading=text(summary,"YOUR STABLE  /  %d OF 10" % Promoter.signed_ids().size(),22,MINT)
+	grow(heading)
+	text(summary,"Tap any player to open profile",15,MUTED)
+	var headings=HBoxContainer.new()
+	headings.add_theme_constant_override("separation",8)
+	p.add_child(headings)
+	stable_cell(headings,"PLAYER",0,true,MUTED)
+	stable_cell(headings,"AGE",52,false,MUTED)
+	stable_cell(headings,"RANK",70,false,MUTED)
+	stable_cell(headings,"OVR",59,false,MUTED)
+	stable_cell(headings,"GUARANTEE / YR",155,false,MUTED)
+	stable_cell(headings,"ENDS",66,false,MUTED)
+	stable_cell(headings,"STATUS",125,false,MUTED)
+	var ids=Promoter.signed_ids()
+	ids.sort_custom(func(a,b): return Promoter.rank_of(a)<Promoter.rank_of(b))
+	if ids.is_empty(): muted(p,"No signed players yet. Visit Scouting or Rankings.")
+	for id in ids:
+		var c:Dictionary=Promoter.data.contracts[str(id)]
+		var line=Button.new()
+		line.name="StablePlayer%d" % id
+		line.custom_minimum_size.y=40
+		line.add_theme_stylebox_override("normal",style(Color("1a3033"),LINE,5))
+		line.add_theme_stylebox_override("hover",style(Color("255344"),MINT,5))
+		line.add_theme_stylebox_override("pressed",style(Color("214439"),MINT,5))
+		line.pressed.connect(func(): selected_player=id; show_page("Player"))
+		p.add_child(line)
+		var h=HBoxContainer.new()
+		line.add_child(h)
+		h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		h.offset_left=9
+		h.offset_right=-9
+		h.add_theme_constant_override("separation",8)
+		h.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		stable_cell(h,str(Promoter.player(id).name),0,true,INK)
+		stable_cell(h,str(Promoter.age(id)),52,false,INK)
+		stable_cell(h,"#"+str(Promoter.rank_of(id)),70,false,INK)
+		stable_cell(h,"%.0f" % Promoter.average(id),59,false,MINT)
+		stable_cell(h,Promoter.money(int(c.annual)),155,false,INK)
+		stable_cell(h,"%dT" % maxi(0,int(c.end)-int(Promoter.data.turn)),66,false,INK)
+		var renewal=Promoter.data.renewal_offers.get(str(id),{})
+		var review=bool(Promoter.data.training.get(str(id),{}).get("review",false))
+		var badge="RENEWAL" if not renewal.is_empty() and not bool(renewal.get("declined",false)) else ("REVIEW" if review else "PROFILE ›")
+		stable_cell(h,badge,125,false,GOLD if badge!="PROFILE ›" else MUTED)
+
+func stable_cell(h:Control,value:String,width:int,expand:bool,color:Color):
+	var l=text(h,value,16,color)
+	l.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	l.custom_minimum_size.x=width
+	l.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	l.clip_text=true
+	if expand: grow(l)
+	else: l.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 
 func player_detail():
 	var id=selected_player

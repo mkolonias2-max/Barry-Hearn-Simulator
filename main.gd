@@ -1,7 +1,8 @@
 extends Node3D
 
 const Sim = preload("res://table_sim.gd")
-const ENGINE_REVISION = "12"
+const ENGINE_REVISION = "13"
+const Arena=preload("res://arena.gd")
 const NAMES = ["Break Builder","Grinder","Long-Pot Ambusher","Technician","Escape Artist","Young Chaos Prodigy"]
 const SKILLS = [
 	[14,18,17,14,16,15,12,10,13,14,15],
@@ -15,6 +16,8 @@ const COLORS = [Color.WHITE,Color("be161f"),Color("eacb16"),Color("218148"),Colo
 var sim = Sim.new()
 var meshes: Array[MeshInstance3D] = []
 var camera: Camera3D
+var arena:Node3D
+var camera_index=0
 var score_label: Label
 var status_label: Label
 var snooker_label: Label
@@ -75,70 +78,16 @@ func _ready():
 	if career_match and not previous_snapshot.is_empty(): restore_match(previous_snapshot)
 	checkpoint()
 
-func material(c: Color, roughness: float = 0.8) -> StandardMaterial3D:
-	var m = StandardMaterial3D.new()
-	m.albedo_color = c
-	m.roughness = roughness
-	return m
-
-func box_at(p: Vector3, size: Vector3, c: Color):
-	var mesh = BoxMesh.new()
-	mesh.size = size
-	var node = MeshInstance3D.new()
-	node.mesh = mesh
-	node.material_override = material(c)
-	add_child(node)
-	node.position = p
-	return node
-
 func make_world():
-	var env = WorldEnvironment.new()
-	var e = Environment.new()
-	e.background_mode = Environment.BG_COLOR
-	e.background_color = Color("10181e")
-	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color("dce5ef")
-	e.ambient_light_energy = 0.7
-	env.environment = e
-	add_child(env)
-	var light = DirectionalLight3D.new()
-	light.rotation_degrees = Vector3(-65,-25,0)
-	light.light_energy = 1.1
-	light.shadow_enabled = true
-	add_child(light)
-	box_at(Vector3(0,-0.27,0),Vector3(3.92,0.42,2.1),Color("35251d"))
-	box_at(Vector3(0,-0.035,0),Vector3(3.57,0.07,1.78),Color("176746"))
-	for s in [-1,1]:
-		for x in [-0.90,0.90]:
-			box_at(Vector3(x,0.035,s*0.94),Vector3(1.66,0.10,0.10),Color("114a35"))
-			box_at(Vector3(x,-0.02,s*1.015),Vector3(1.76,0.18,0.09),Color("70452c"))
-		box_at(Vector3(s*1.835,0.035,0),Vector3(0.10,0.10,1.60),Color("114a35"))
-		box_at(Vector3(s*1.91,-0.02,0),Vector3(0.09,0.18,1.78),Color("70452c"))
-	for p in sim.pockets:
-		var mesh = CylinderMesh.new()
-		mesh.top_radius = 0.057
-		mesh.bottom_radius = 0.057
-		mesh.height = 0.007
-		var hole = MeshInstance3D.new()
-		hole.mesh = mesh
-		hole.material_override = material(Color("090d10"))
-		add_child(hole)
-		hole.position = Vector3(p.x,0.003,p.y)
-	box_at(Vector3(-1.05,0.002,0),Vector3(0.003,0.003,1.77),Color("b8cdbb"))
-	for j in range(32):
-		var angle = PI*0.5+PI*j/31.0
-		box_at(Vector3(-1.05+cos(angle)*0.292,0.003,sin(angle)*0.292),Vector3(0.008,0.002,0.008),Color("b8cdbb"))
-	camera = Camera3D.new()
-	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 3.0
-	add_child(camera)
-	camera.current = true
-	update_camera()
+	arena=Arena.new()
+	add_child(arena)
+	arena.build(sim.pockets)
+	camera=arena.camera
 
 func update_camera():
-	camera.position = Vector3(0,5.2,0.01) if overhead else Vector3(0,4.0,3.6)
-	camera.look_at(Vector3(0,0,0),Vector3.UP)
-	camera.size = 3.0 if overhead else 2.85
+	camera_index=(camera_index+1)%4
+	arena.set_camera(camera_index)
+	if camera_button!=null: camera_button.text=arena.camera_names[camera_index]
 
 func label(parent: Control, txt: String, size: int) -> Label:
 	var n = Label.new()
@@ -175,8 +124,12 @@ func make_ui():
 	var top = PanelContainer.new()
 	base.add_child(top)
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	top.offset_bottom = 136
+	top.offset_bottom = 128
+	var top_style=StyleBoxFlat.new()
+	top_style.bg_color=Color("e8101c26")
+	top.add_theme_stylebox_override("panel",top_style)
 	var topcol = VBoxContainer.new()
+	topcol.add_theme_constant_override("separation",1)
 	top.add_child(topcol)
 	var settings = HBoxContainer.new()
 	settings.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -205,14 +158,18 @@ func make_ui():
 	var bottom = PanelContainer.new()
 	base.add_child(bottom)
 	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom.offset_top = -170
+	bottom.offset_top = -123
+	var bottom_style=StyleBoxFlat.new()
+	bottom_style.bg_color=Color("ed101c26")
+	bottom.add_theme_stylebox_override("panel",bottom_style)
 	var col = VBoxContainer.new()
+	col.add_theme_constant_override("separation",2)
 	bottom.add_child(col)
 	log_label = RichTextLabel.new()
-	log_label.custom_minimum_size = Vector2(0,80)
+	log_label.custom_minimum_size = Vector2(0,48)
 	log_label.fit_content = false
 	log_label.scroll_following = true
-	log_label.add_theme_font_size_override("normal_font_size",19)
+	log_label.add_theme_font_size_override("normal_font_size",16)
 	col.add_child(log_label)
 	var controls = HBoxContainer.new()
 	controls.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -222,7 +179,7 @@ func make_ui():
 	safety_button = button(controls,"Safety",choose_safety)
 	speed_select = option(controls,["1x","2x","4x","8x","16x","32x"],2)
 	speed_select.item_selected.connect(func(i): speed = float([1,2,4,8,16,32][i]))
-	camera_button = button(controls,"Camera",func(): overhead = not overhead; update_camera())
+	camera_button = button(controls,"Broadcast",update_camera)
 	skill_label = label(col,"",15)
 	skill_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
@@ -253,16 +210,7 @@ func begin_frame():
 	accumulator = 0.0
 	if meshes.is_empty():
 		for b in sim.balls:
-			var sphere = SphereMesh.new()
-			sphere.radius = Sim.R
-			sphere.height = Sim.R*2.0
-			sphere.radial_segments = 24
-			sphere.rings = 12
-			var node = MeshInstance3D.new()
-			node.mesh = sphere
-			node.material_override = material(COLORS[b.value],0.19)
-			add_child(node)
-			meshes.append(node)
+			meshes.append(arena.make_ball(COLORS[b.value]))
 	sync_meshes()
 	say("Frame %d — %s to break." % [frames[0]+frames[1]+1,who(active)])
 	update_score()
@@ -281,6 +229,7 @@ func sync_meshes():
 		var b = sim.balls[i]
 		meshes[i].visible = b.live
 		meshes[i].position = Vector3(b.p.x,Sim.R,b.p.y)
+		arena.sync_ball(i,b.p,b.live)
 
 func update_score():
 	score_label.text = "%s  %d   [%d – %d]   %d  %s" % [who(0),scores[0],frames[0],frames[1],scores[1],who(1)]
@@ -346,12 +295,14 @@ func next_shot():
 	nominated = sim.balls[plan.i].value
 	var description = "attempts the %s" % BALL_NAMES[nominated] if plan.pot else ("tries to lay a snooker on the %s" % BALL_NAMES[nominated] if seek_snooker else "plays safe / escape on %s" % BALL_NAMES[nominated])
 	say("%s %s." % [who(active),description])
+	arena.show_stroke(sim.balls[0].p,plan.dir,speed)
 	sim.strike(plan.dir,plan.speed,plan.spin)
 	shot_in_progress = true
 	shot_count += 1
 	update_score()
 
 func _process(delta):
+	if arena!=null: arena.animate_stroke(delta)
 	if shot_in_progress:
 		accumulator += minf(delta,0.1)*speed
 		var steps = 0
