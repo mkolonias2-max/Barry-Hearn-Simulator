@@ -124,7 +124,10 @@ func shell():
 	var sep=HSeparator.new()
 	sidebar.add_child(sep)
 	for item in nav_names:
-		var b=button(sidebar,item,func(): status=""; show_page(item),page==item)
+		var caption=item
+		if item=="Business" and (Promoter.data.opportunities.size()+Promoter.data.sponsor_offers.size())>0: caption+=" (%d)" % (Promoter.data.opportunities.size()+Promoter.data.sponsor_offers.size())
+		if item=="Development" and Promoter.needs_review(): caption+=" !"
+		var b=button(sidebar,caption,func(): status=""; show_page(item),page==item)
 		b.alignment=HORIZONTAL_ALIGNMENT_LEFT
 	var spacer=Control.new()
 	spacer.size_flags_vertical=Control.SIZE_EXPAND_FILL
@@ -140,8 +143,13 @@ func shell():
 	var cash=column(header)
 	text(cash,Promoter.money(int(Promoter.data.cash)),29,MINT if int(Promoter.data.cash)>=0 else Color("ff9c93"))
 	muted(cash,"AVAILABLE CASH")
-	var next=button(header,"Advance fortnight  ›",func():
-		if Promoter.advance(): status="Fortnight complete."; show_page("Overview")
+	var next=button(header,"Review coaching  ›" if Promoter.needs_review() else "Advance fortnight  ›",func():
+		if Promoter.needs_review():
+			status="Coaching review required before advancing."
+			show_page("Development")
+		elif Promoter.advance():
+			status="Fortnight complete."
+			show_page("Development" if Promoter.needs_review() else "Overview")
 		else: status="Finish or resume the active match first."; show_page(page)
 	,true)
 	next.disabled=not Promoter.data.fixture.is_empty()
@@ -231,17 +239,18 @@ func overview():
 		if not e.is_empty(): muted(next,e.kind+"  •  "+str(e.field)+" players")
 	button(next,"Tour calendar",func(): show_page("Tour"))
 	var action=card(l)
-	title(action,"This fortnight's business")
-	if Promoter.data.action.is_empty():
-		muted(action,"Choose a business action or advance without one.")
-		button(action,"Plan business action",func(): show_page("Business"),true)
+	title(action,"Commercial inbox")
+	var total=Promoter.data.opportunities.size()+Promoter.data.sponsor_offers.size()
+	if total==0: muted(action,"No incoming offers. Advance whenever you are ready.")
 	else:
-		text(action,Promoter.data.action.name,21,MINT)
-		muted(action,"Scheduled for the next advance.")
+		text(action,"%d new opportunities" % total,23,MINT)
+		button(action,"Review incoming offers",func(): show_page("Business"),true)
+	if not Promoter.data.action.is_empty(): muted(action,"Accepted: "+Promoter.data.action.name)
 	var intake=card(r)
 	title(intake,"Academy intake")
 	text(intake,"%d / %d signings used" % [Promoter.data.signings,Promoter.sign_limit()],22,MINT)
-	muted(intake,"%d prospects to assess  •  %d XP" % [Promoter.data.prospects.size(),Promoter.data.xp])
+	muted(intake,"Intake suspended this season" if Promoter.sign_limit()==0 else "%d shortlisted prospects" % Promoter.data.prospects.size())
+	if int(Promoter.data.blocked_intake_year)==Promoter.year()+1: muted(intake,"Next season’s intake forfeited.")
 	button(intake,"Review prospects",func(): show_page("Scouting"))
 	var feed=card(r)
 	title(feed,"Latest news")
@@ -265,10 +274,10 @@ func player_row(parent:Control,id:int,subtitle:String):
 func scouting():
 	var p=card(body)
 	title(p,"Annual youth intake")
-	muted(p,"Sign one prospect per year. A development milestone can unlock a second signing.")
-	text(p,"%d / %d signed  •  %d XP" % [Promoter.data.signings,Promoter.sign_limit(),Promoter.data.xp],21,GOLD)
-	var unlock=button(p,"Unlock second signing — 20 XP",func(): Promoter.unlock_slot(); show_page("Scouting"))
-	unlock.disabled=bool(Promoter.data.extra_slot) or int(Promoter.data.xp)<20
+	muted(p,"Scouting has narrowed the field to two prospects. Sign either, or both and forfeit next season’s intake.")
+	text(p,"%d / %d signed" % [Promoter.data.signings,Promoter.sign_limit()],21,GOLD)
+	if Promoter.sign_limit()==0: text(p,"No signings this year — both prospects signed last season.",22,GOLD)
+	elif int(Promoter.data.blocked_intake_year)==Promoter.year()+1: text(p,"Next season’s intake is forfeited.",20,GOLD)
 	for id in Promoter.data.prospects:
 		var a=Promoter.player(id)
 		var signed=Promoter.data.contracts.has(str(id))
@@ -312,10 +321,12 @@ func player_detail():
 	var term=spin(b,"Contract years",1,10,1,int((int(c.get("end",int(Promoter.data.turn)+78))-int(Promoter.data.turn))/26) if signed else 3)
 	var annual=spin(b,"Annual guarantee (£)",5000,350000,5000,int(c.get("annual",25000 if not p.pro else 100000)))
 	var commission=spin(b,"Prize commission (%)",5,40,1,int(c.get("commission",15)))
-	button(b,"Submit renewal" if signed else "Submit offer",func():
+	if not signed and not p.pro and int(Promoter.data.signings)==1: muted(b,"Signing this second prospect forfeits next year’s intake.")
+	var submit=button(b,"Submit renewal" if signed else "Submit offer",func():
 		status=Promoter.renew(id,int(term.value),int(annual.value),int(commission.value)) if signed else Promoter.offer(id,int(term.value),int(annual.value),int(commission.value))
 		show_page("Player")
 	,true)
+	submit.disabled=not signed and not p.pro and (not Promoter.data.prospects.has(id) or int(Promoter.data.signings)>=Promoter.sign_limit())
 	if signed:
 		var train=card(body)
 		title(train,"Individual development")
@@ -334,53 +345,114 @@ func spin(parent:Control,label:String,min_value:int,max_value:int,step:int,value
 
 func training_control(p:Control,id:int):
 	var key=str(id)
-	if Promoter.data.training.has(key):
-		var t=Promoter.data.training[key]
-		muted(p,"%s • finishes turn %d" % [Promoter.SKILLS[int(t.skill)],int(t.end)])
+	if not Promoter.data.training.has(key):
+		muted(p,"All available development ceilings reached.")
 		return
-	var h=row(p)
-	var select=OptionButton.new()
-	for i in range(11): select.add_item(Promoter.SKILLS[i])
-	select.custom_minimum_size.y=43
-	grow(select)
-	h.add_child(select)
-	button(h,"Book 4 turns • £6k",func(): status=Promoter.set_training(id,select.selected); show_page(page))
+	var t:Dictionary=Promoter.data.training[key]
+	var skill=int(t.skill)
+	var current=int(Promoter.player(id).skills[skill])
+	text(p,Promoter.SKILLS[skill]+"  •  %d / %d" % [current,int(t.target)],20,MINT)
+	var progress=ProgressBar.new()
+	progress.min_value=int(t.baseline)
+	progress.max_value=int(t.target)
+	progress.value=current
+	progress.show_percentage=false
+	progress.custom_minimum_size.y=14
+	p.add_child(progress)
+	if bool(t.review):
+		text(p,"Coaching review: %d → %d" % [t.baseline,current],22,GOLD)
+		muted(p,"What should we focus on next? Keep the same or try something new?")
+		var h=row(p)
+		var keep=button(h,"Keep same focus",func(): status=Promoter.review_training(id,skill); show_page(page),true)
+		keep.disabled=current>=Promoter.cap_for(id,skill)
+		var select=OptionButton.new()
+		var choices:Array=[]
+		for i in range(11):
+			if i!=skill and int(Promoter.player(id).skills[i])<Promoter.cap_for(id,i):
+				choices.append(i)
+				select.add_item(Promoter.SKILLS[i])
+		grow(select)
+		h.add_child(select)
+		var change=button(h,"Change focus",func(): status=Promoter.review_training(id,choices[select.selected]); show_page(page))
+		change.disabled=choices.is_empty()
+	else: muted(p,"Automatic coaching continues until +5 points or the development ceiling.")
+	var partner=int(Promoter.data.sparring.get(key,-1))
+	muted(p,"Sparring partner: "+("None" if partner<0 else Promoter.player(partner).name))
+	var options=OptionButton.new()
+	options.add_item("No partner")
+	var ids:Array=[-1]
+	for other in Promoter.sparring_candidates(id):
+		ids.append(other)
+		options.add_item("%s • %s" % [Promoter.player(other).name,"Stable / free" if Promoter.data.contracts.has(str(other)) else "Veteran / £500 per fortnight"])
+	options.select(maxi(0,ids.find(partner)))
+	var spar=row(p)
+	grow(options)
+	spar.add_child(options)
+	button(spar,"Set partner",func(): status=Promoter.set_sparring(id,ids[options.selected]); show_page(page))
 
 func development():
 	var p=card(body)
 	title(p,"Coaching centre")
-	muted(p,"Four-turn blocks, up to three players at once. Growth is probabilistic; no injury mechanics.")
-	text(p,"%d / 3 occupied" % Promoter.data.training.size(),24,MINT)
-	for id in Promoter.signed_ids():
+	muted(p,"All represented players train automatically. Coaching costs £1,500 per fortnight per active player. Review each five-point improvement; arrange sparring to accelerate development.")
+	if Promoter.signed_ids().is_empty(): muted(p,"Sign a player to begin their coaching programme.")
+	var ids=Promoter.signed_ids()
+	ids.sort_custom(func(a,b): return bool(Promoter.data.training.get(str(a),{}).get("review",false)) and not bool(Promoter.data.training.get(str(b),{}).get("review",false)))
+	for id in ids:
 		var t=card(body)
 		title(t,Promoter.player(id).name)
 		training_control(t,id)
 
 func business():
 	var p=card(body)
-	title(p,"Commercial decisions")
-	muted(p,"One promotional or business decision per fortnight. Costs and uncertain returns resolve on advance.")
-	if not Promoter.data.action.is_empty():
-		text(p,"Scheduled: "+Promoter.data.action.name,22,MINT)
-		button(p,"Cancel scheduled action",func(): Promoter.cancel_action(); show_page("Business"))
+	title(p,"Incoming commercial opportunities")
+	muted(p,"Offers arrive occasionally throughout the season. You may accept, decline or ignore them; no decision is required to advance.")
+	if not Promoter.data.action.is_empty(): text(p,"Accepted: "+Promoter.data.action.name,22,MINT)
+	if Promoter.data.opportunities.is_empty(): muted(p,"No current business offers.")
+	for a in Promoter.data.opportunities:
+		var c=card(body)
+		title(c,a.name)
+		muted(c,a.description+" • Expires after turn %d." % int(a.expires))
+		var h=row(c)
+		text(h,Promoter.money(int(a.cost)),21,GOLD)
+		var accept=button(h,"Accept opportunity",func(): status=Promoter.accept_opportunity(int(a.id)); show_page("Business"),true)
+		accept.disabled=not Promoter.data.action.is_empty() or int(Promoter.data.cash)<int(a.cost)
+		button(h,"Decline",func(): Promoter.decline_opportunity(int(a.id)); show_page("Business"))
 	var month=card(body)
 	title(month,"Upcoming month")
 	for offset in range(2):
 		var absolute=int(Promoter.data.turn)+offset
 		var e=Promoter.calendar_at(absolute)
 		muted(month,"Fortnight %02d  •  %s" % [(absolute-1)%26+1,"No event" if e.is_empty() else e.name])
-	for i in range(Promoter.action_options().size()):
-		var a=Promoter.action_options()[i]
+	var sponsors=card(body)
+	title(sponsors,"Player sponsorships")
+	muted(sponsors,"Sponsors approach your players on the strength of results or future potential. Negotiate the annual fee and duration. Your representation commission applies to sponsorship income.")
+	if Promoter.data.sponsor_offers.is_empty(): muted(sponsors,"No new player sponsorship offers.")
+	for key in Promoter.data.sponsor_offers.keys():
+		var id=int(key)
+		var offer:Dictionary=Promoter.data.sponsor_offers[key]
 		var c=card(body)
+		title(c,Promoter.player(id).name+"  /  "+offer.brand)
+		muted(c,offer.reason+" • Original offer: "+Promoter.money(int(offer.annual))+"/year, "+str(int(offer.years))+" year(s).")
+		muted(c,"Expires after turn %d%s" % [int(offer.expires)," • Final offer only" if offer.countered else ""])
+		var terms=row(c)
+		var left=column(terms)
+		grow(left)
+		var right=column(terms)
+		grow(right)
+		var annual=spin(left,"Annual sponsorship (£)",500,500000,500,int(offer.annual))
+		var years=spin(right,"Years",1,3,1,int(offer.years))
 		var h=row(c)
-		var l=column(h)
-		grow(l)
-		title(l,a.name)
-		muted(l,a.description)
-		var r=column(h)
-		text(r,Promoter.money(int(a.cost)),21,GOLD)
-		var b=button(r,"Schedule",func(): Promoter.choose_action(i); show_page("Business"),true)
-		b.disabled=not Promoter.data.action.is_empty() or int(Promoter.data.cash)<int(a.cost)
+		button(h,"Accept original",func(): status=Promoter.negotiate_sponsor(id,int(offer.annual),int(offer.years)); show_page("Business"),true)
+		var counter=button(h,"Submit counteroffer",func(): status=Promoter.negotiate_sponsor(id,int(annual.value),int(years.value)); show_page("Business"))
+		counter.disabled=bool(offer.countered)
+		button(h,"Decline",func(): Promoter.decline_sponsor(id); show_page("Business"))
+	var active=card(body)
+	title(active,"Active sponsorship contracts")
+	if Promoter.data.sponsors.is_empty(): muted(active,"No active player sponsorships.")
+	for key in Promoter.data.sponsors:
+		var deal:Dictionary=Promoter.data.sponsors[key]
+		text(active,"%s  •  %s" % [Promoter.player(int(key)).name,deal.brand],20,MINT)
+		muted(active,Promoter.money(int(deal.annual))+"/year • Ends at turn "+str(int(deal.end))+" • Player net received "+Promoter.money(int(Promoter.data.sponsor_income.get(key,0))))
 
 func tour():
 	var p=card(body)

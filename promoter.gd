@@ -54,7 +54,10 @@ func load_slot(n:int):
 	data=read_slot(n)
 	menu_seen=true
 	match_requested=false
-	if not data.is_empty(): rng.state=int(str(data.rng_state))
+	if not data.is_empty():
+		rng.state=int(str(data.rng_state))
+		migrate()
+		save_career()
 
 func save_career():
 	if data.is_empty(): return
@@ -81,6 +84,7 @@ func new_career(name:String):
 		data.players.append({"id":i,"name":n,"age":Roster.AGES[i],"skills":skill,"focus":rng.randf_range(0.65,1.25),"volatility":rng.randf_range(0.7,1.6),"pro":true})
 		var points=roundi(650000.0*pow(1.0-float(i)/128.0,2.2))+500
 		for j in range(8): data.ledger.append({"id":i,"points":int(points/8),"turn":-rng.randi_range(0,51)})
+	migrate()
 	intake()
 	prepare_event()
 	note("Welcome to the tour. Your first academy intake is ready.")
@@ -118,9 +122,12 @@ func intake():
 	data.prospects=[]
 	data.signings=0
 	data.extra_slot=false
+	if year()==int(data.blocked_intake_year):
+		note("No academy intake this season: both prospects were signed last year.")
+		return
 	var first=["Ethan","Luca","Oliver","Rhys","Leo","Noah","Sam","Dylan","Alex","Finlay","Hugo","Kai"]
 	var last=["Pike","Mercer","Voss","Bennett","Keane","Rowe","Hart","Maddox","Vale","Cole","Nolan","West"]
-	for k in range(rng.randi_range(4,6)):
+	for k in range(2):
 		var id=data.players.size()
 		var skill:Array=[]
 		var potential:Array=[]
@@ -132,7 +139,7 @@ func intake():
 		var name=first[rng.randi_range(0,first.size()-1)]+" "+last[rng.randi_range(0,last.size()-1)]
 		data.players.append({"id":id,"name":name,"age":rng.randi_range(16,19),"intake_year":year(),"skills":skill,"potential":potential,"focus":rng.randf_range(0.65,1.3),"volatility":rng.randf_range(0.7,1.7),"pro":false})
 		data.prospects.append(id)
-	note("Annual intake: %d young prospects available." % data.prospects.size())
+	note("Annual intake: scouting has narrowed the shortlist to two prospects.")
 
 func average(id:int)->float:
 	var sum=0.0
@@ -164,15 +171,7 @@ func signed_ids()->Array:
 	return ids
 
 func sign_limit()->int:
-	return 2 if data.extra_slot else 1
-
-func unlock_slot()->bool:
-	if data.extra_slot or int(data.xp)<20: return false
-	data.xp=int(data.xp)-20
-	data.extra_slot=true
-	note("Development milestone: second intake signing unlocked.")
-	save_career()
-	return true
+	return 0 if year()==int(data.blocked_intake_year) else 2
 
 func offer(id:int,years:int,annual:int,commission:int)->String:
 	var p=player(id)
@@ -187,7 +186,12 @@ func offer(id:int,years:int,annual:int,commission:int)->String:
 	transaction(-int(bonus),"Signing payment: "+p.name)
 	data.contracts[str(id)]={"annual":annual,"commission":commission,"start":int(data.turn),"end":int(data.turn)+years*26}
 	p.pro=true
-	if youth: data.signings=int(data.signings)+1
+	if youth:
+		data.signings=int(data.signings)+1
+		if int(data.signings)>=2:
+			data.blocked_intake_year=year()+1
+			note("Both prospects signed. Next season’s intake is forfeited.")
+	start_auto_training(id)
 	note(p.name+" signs a %d-year representation deal." % years)
 	save_career()
 	return "Accepted. Contract signed."
@@ -201,50 +205,165 @@ func renew(id:int,years:int,annual:int,commission:int)->String:
 	save_career()
 	return "Renewal accepted."
 
-func set_training(id:int,skill:int)->String:
-	if not data.contracts.has(str(id)): return "Player not represented."
+func migrate():
+	if int(data.get("systems_version",0))>=2: return
+	data["systems_version"]=2
+	data["blocked_intake_year"]=year()+1 if int(data.get("signings",0))>=2 else 0
+	data["opportunities"]=[]
+	data["next_opportunity_turn"]=int(data.turn)+rng.randi_range(3,6)
+	data["sponsor_offers"]={}
+	data["sponsors"]={}
+	data["sponsor_next"]={}
+	data["sponsor_income"]={}
+	data["sparring"]={}
+	# Preserve existing signings and progress; trim only unsigned academy options.
+	var shortlist:Array=[]
+	for id in data.prospects:
+		if data.contracts.has(str(id)): shortlist.append(int(id))
+	for id in data.prospects:
+		if shortlist.size()>=2: break
+		if not shortlist.has(int(id)): shortlist.append(int(id))
+	data.prospects=shortlist
+	for id in signed_ids():
+		var old:Dictionary=data.training.get(str(id),{})
+		start_auto_training(id,int(old.get("skill",-1)))
+
+func cap_for(id:int,skill:int)->int:
+	return int(player(id).get("potential",[100,100,100,100,100,100,100,100,100,100,100])[skill])
+
+func suggested_skill(id:int)->int:
+	var best=-1
+	var room=0
+	for i in range(11):
+		var difference=cap_for(id,i)-int(player(id).skills[i])
+		if difference>room:
+			best=i
+			room=difference
+	return best
+
+func start_auto_training(id:int,skill:int=-1):
+	if skill<0 or int(player(id).skills[skill])>=cap_for(id,skill): skill=suggested_skill(id)
+	if skill<0:
+		data.training.erase(str(id))
+		return
+	var current=int(player(id).skills[skill])
+	data.training[str(id)]={"skill":skill,"baseline":current,"target":mini(current+5,cap_for(id,skill)),"review":false}
+
+func needs_review()->bool:
+	for t in data.training.values():
+		if bool(t.get("review",false)): return true
+	return false
+
+func review_training(id:int,skill:int)->String:
 	var key=str(id)
-	if data.training.has(key): return "Already in a four-turn block."
-	if data.training.size()>=3: return "All three training places are occupied."
-	if int(data.cash)<6000: return "Training costs £6,000."
-	transaction(-6000,"Four-turn coaching block")
-	data.training[key]={"skill":skill,"end":int(data.turn)+3}
-	note(player(id).name+" starts "+SKILLS[skill]+" training.")
+	if not data.contracts.has(key) or not data.training.has(key): return "No coaching plan."
+	if not bool(data.training[key].review): return "The current focus is still in progress."
+	if skill<0 or skill>=11: return "Choose a skill."
+	if int(player(id).skills[skill])>=cap_for(id,skill): return "That skill has reached its current development ceiling."
+	start_auto_training(id,skill)
+	note(player(id).name+" continues coaching: "+SKILLS[skill]+".")
 	save_career()
-	return "Block scheduled."
+	return "Coaching focus confirmed."
+
+func sparring_candidates(id:int)->Array:
+	var list:Array=[]
+	for other in signed_ids():
+		if other!=id: list.append(other)
+	for entry in ranking():
+		var other=int(entry.id)
+		if other!=id and not list.has(other) and age(other)>=35: list.append(other)
+	return list
+
+func clear_sparring(id:int):
+	var key=str(id)
+	if not data.sparring.has(key): return
+	var other=int(data.sparring[key])
+	data.sparring.erase(key)
+	if int(data.sparring.get(str(other),-1))==id: data.sparring.erase(str(other))
+
+func set_sparring(id:int,other:int)->String:
+	if not data.contracts.has(str(id)): return "Player not represented."
+	if other<0:
+		clear_sparring(id)
+		save_career()
+		return "Sparring arrangement ended."
+	if not sparring_candidates(id).has(other): return "Partner unavailable."
+	clear_sparring(id)
+	if data.contracts.has(str(other)):
+		clear_sparring(other)
+		data.sparring[str(other)]=id
+	data.sparring[str(id)]=other
+	note(player(id).name+" will practise with "+player(other).name+".")
+	save_career()
+	return "Sparring arranged."
 
 func finish_training():
-	for key in data.training.keys():
+	for id in signed_ids():
+		var key=str(id)
+		if not data.training.has(key): continue
 		var t:Dictionary=data.training[key]
-		if int(data.turn)<int(t.end): continue
-		var p=player(int(key))
+		if bool(t.review): continue
+		var p=player(id)
 		var i=int(t.skill)
 		var old=int(p.skills[i])
-		var cap=int(p.get("potential", [100,100,100,100,100,100,100,100,100,100,100])[i])
+		var cap=cap_for(id,i)
 		var chance=clampf((0.93-old*0.0065)*float(p.focus),0.08,0.9)
-		var gain=rng.randi_range(1,3) if rng.randf()<chance else 0
-		p.skills[i]=mini(cap,old+gain)
-		note("%s: %s %d → %d (%s)" % [p.name,SKILLS[i],old,p.skills[i],"improved" if p.skills[i]>old else "no improvement"])
-		data.training.erase(key)
+		var partner=int(data.sparring.get(key,-1))
+		if partner>=0:
+			var available=data.contracts.has(str(partner)) or int(data.cash)>=500
+			if available:
+				if not data.contracts.has(str(partner)): transaction(-500,"Veteran sparring: "+player(partner).name+" / "+p.name)
+				chance=clampf(chance+0.08+maxf(0.0,float(player(partner).skills[i])-old)*0.004,0.08,0.97)
+		transaction(-1500,"Continuous coaching: "+p.name)
+		var gain=1 if rng.randf()<chance else 0
+		p.skills[i]=mini(int(t.target),mini(cap,old+gain))
+		if p.skills[i]>old: note("%s: %s %d → %d" % [p.name,SKILLS[i],old,p.skills[i]])
+		if int(p.skills[i])>=int(t.target):
+			if suggested_skill(id)<0:
+				data.training.erase(key)
+				note(p.name+" has reached every development ceiling.")
+			else:
+				t.review=true
+				note("%s: coaching review — %s %d → %d. Keep this focus or change?" % [p.name,SKILLS[i],t.baseline,p.skills[i]])
 
-func action_options()->Array:
-	return [{"name":"Promoted night","cost":25000,"description":"Small live event • ticket revenue and reputation"},{"name":"Televised showcase","cost":80000,"description":"Higher risk • television leverage and visibility"},{"name":"TV negotiations","cost":10000,"description":"Pitch a broadcast package based on your leverage"},{"name":"Sponsorship pitch","cost":5000,"description":"Secure commercial backing if reputation is strong"},{"name":"Academy investment","cost":30000,"description":"Develop reputation and scouting experience"},{"name":"Rest / administration","cost":0,"description":"Reduce heat and protect the balance sheet"}]
+func opportunity_templates()->Array:
+	return [{"index":0,"name":"Promoted night","cost":25000,"description":"A venue has offered a date for a live snooker evening."},{"index":1,"name":"Televised showcase","cost":80000,"description":"A broadcaster is looking for a showcase event."},{"index":2,"name":"TV negotiations","cost":10000,"description":"A broadcaster has invited you to discuss a rights package."},{"index":4,"name":"Academy investment","cost":30000,"description":"A coaching facility has proposed a development partnership."}]
 
-func cancel_action():
-	data.action={}
+func generate_opportunities():
+	for offer in data.opportunities.duplicate():
+		if int(data.turn)>int(offer.expires):
+			data.opportunities.erase(offer)
+			note(offer.name+" opportunity expired.")
+	if int(data.turn)>=int(data.next_opportunity_turn):
+		var options=opportunity_templates()
+		var offer:Dictionary=options[rng.randi_range(0,options.size()-1)].duplicate()
+		offer["id"]=int(data.turn)
+		offer["expires"]=int(data.turn)+2
+		data.opportunities.append(offer)
+		data.next_opportunity_turn=int(data.turn)+rng.randi_range(3,7)
+		note("Incoming commercial opportunity: "+offer.name+".")
+
+func accept_opportunity(id:int)->String:
+	if not data.action.is_empty(): return "A commercial agreement is already scheduled."
+	for offer in data.opportunities.duplicate():
+		if int(offer.id)!=id: continue
+		if int(data.turn)>int(offer.expires): return "Opportunity expired."
+		if int(data.cash)<int(offer.cost): return "Insufficient cash."
+		data.action=offer.duplicate()
+		data.opportunities.erase(offer)
+		save_career()
+		return "Opportunity accepted."
+	return "Opportunity unavailable."
+
+func decline_opportunity(id:int):
+	for offer in data.opportunities.duplicate():
+		if int(offer.id)==id: data.opportunities.erase(offer)
 	save_career()
-
-func choose_action(index:int)->bool:
-	if not data.action.is_empty(): return false
-	var a:Dictionary=action_options()[index]
-	if int(data.cash)<int(a.cost): return false
-	data.action=a.duplicate()
-	data.action.index=index
-	save_career()
-	return true
 
 func resolve_action():
-	if data.action.is_empty(): return
+	if data.action.is_empty():
+		data.heat=maxi(0,int(data.heat)-1)
+		return
 	var a:Dictionary=data.action
 	transaction(-int(a.cost),a.name)
 	var revenue=0
@@ -264,6 +383,7 @@ func resolve_action():
 				data.tv+=4
 			else: data.tv+=1
 		3:
+			# Legacy accepted sponsorship pitch, retained only for old saves.
 			if rng.randf()<clampf(0.22+float(data.rep)*0.011,0.2,0.9): revenue=35000+int(data.rep)*3000
 		4: data.rep+=2
 		5: data.heat=maxi(0,int(data.heat)-4)
@@ -274,6 +394,81 @@ func resolve_action():
 	data.heat=clampi(int(data.heat),0,100)
 	note("%s — %s net." % [a.name,money(revenue-int(a.cost))])
 	data.action={}
+
+func recent_form(id:int)->Dictionary:
+	var wins=0
+	var played=0
+	for m in data.history:
+		if int(data.turn)-int(m.turn)>8: break
+		if int(m.a)==id or int(m.b)==id:
+			played+=1
+			if (int(m.a)==id and int(m.af)>int(m.bf)) or (int(m.b)==id and int(m.bf)>int(m.af)): wins+=1
+	return {"wins":wins,"played":played}
+
+func sponsor_appeal(id:int)->Dictionary:
+	var p=player(id)
+	var form=recent_form(id)
+	var potential=0.0
+	for i in range(11): potential+=cap_for(id,i)
+	potential/=11.0
+	var promising=age(id)<=22 and p.has("potential") and potential>=82.0 and average(id)>=48.0
+	var performing=int(form.wins)>=3 and float(form.wins)/maxi(1,int(form.played))>=0.60
+	return {"eligible":promising or performing,"reason":"Recent tournament results" if performing else "Future-star potential","wins":int(form.wins),"potential":potential}
+
+func generate_sponsors():
+	for key in data.sponsor_offers.keys():
+		if int(data.turn)>int(data.sponsor_offers[key].expires):
+			data.sponsor_offers.erase(key)
+			data.sponsor_next[key]=int(data.turn)+6
+	for id in signed_ids():
+		var key=str(id)
+		if data.sponsor_offers.has(key) or data.sponsors.has(key) or int(data.sponsor_next.get(key,0))>int(data.turn): continue
+		var appeal=sponsor_appeal(id)
+		if not appeal.eligible: continue
+		var chance=clampf(0.13+float(appeal.wins)*0.018,0.13,0.42)
+		if rng.randf()>=chance: continue
+		var brands=["Northstar Cues","Crown Chalk","Meridian Sportswear","Apex Table Co.","Greenline Leisure","Sterling Cases"]
+		var value=roundi((8000.0+average(id)*180.0+float(appeal.wins)*2000.0)*rng.randf_range(0.85,1.35)/500.0)*500
+		data.sponsor_offers[key]={"brand":brands[rng.randi_range(0,brands.size()-1)],"annual":value,"years":rng.randi_range(1,2),"expires":int(data.turn)+3,"reason":appeal.reason,"countered":false}
+		note("%s has received a sponsorship offer from %s." % [player(id).name,data.sponsor_offers[key].brand])
+
+func negotiate_sponsor(id:int,annual:int,years:int)->String:
+	var key=str(id)
+	if not data.sponsor_offers.has(key): return "No sponsorship offer."
+	var offer:Dictionary=data.sponsor_offers[key]
+	if int(data.turn)>int(offer.expires): return "Offer expired."
+	if annual<=0 or years<1 or years>3: return "Invalid terms."
+	var original=annual==int(offer.annual) and years==int(offer.years)
+	if not original:
+		if bool(offer.countered): return "The sponsor has made its final offer."
+		offer.countered=true
+		var ratio=float(annual)/maxi(1,int(offer.annual))
+		var chance=clampf(1.0-maxf(0.0,ratio-1.0)*2.5-maxi(0,years-int(offer.years))*0.16,0.0,0.98)
+		if rng.randf()>=chance:
+			save_career()
+			return "Counteroffer rejected. The original offer remains available."
+	data.sponsors[key]={"brand":offer.brand,"annual":annual,"end":int(data.turn)+years*26}
+	data.sponsor_offers.erase(key)
+	note("%s signs a sponsorship with %s worth %s per year." % [player(id).name,offer.brand,money(annual)])
+	save_career()
+	return "Sponsorship agreed."
+
+func decline_sponsor(id:int):
+	var key=str(id)
+	data.sponsor_offers.erase(key)
+	data.sponsor_next[key]=int(data.turn)+6
+	save_career()
+
+func pay_sponsors():
+	for key in data.sponsors.keys():
+		var deal:Dictionary=data.sponsors[key]
+		if not data.contracts.has(key) or int(data.turn)>=int(deal.end):
+			data.sponsors.erase(key)
+			continue
+		var gross=roundi(int(deal.annual)/26.0)
+		var cut=roundi(gross*int(data.contracts[key].commission)/100.0)
+		data.sponsor_income[key]=int(data.sponsor_income.get(key,0))+gross-cut
+		transaction(cut,player(int(key)).name+" — "+deal.brand+" sponsorship commission")
 
 func calendar_at(turn:int)->Dictionary:
 	var t=(turn-1)%26+1
@@ -436,10 +631,11 @@ func resolve_current_round()->bool:
 	return true
 
 func advance()->bool:
-	if not data.fixture.is_empty(): return false
+	if not data.fixture.is_empty() or needs_review(): return false
 	resolve_action()
 	while not data.event.is_empty() and round_start(data.event.info,int(data.event.round))<=int(data.turn): resolve_round()
 	finish_training()
+	pay_sponsors()
 	for key in data.contracts.keys():
 		var c:Dictionary=data.contracts[key]
 		transaction(-roundi(int(c.annual)/26.0),player(int(key)).name+" guarantee")
@@ -447,9 +643,14 @@ func advance()->bool:
 			note(player(int(key)).name+" contract expired.")
 			data.contracts.erase(key)
 			data.training.erase(key)
+			clear_sparring(int(key))
+			data.sponsors.erase(key)
+			data.sponsor_offers.erase(key)
 	transaction(-4000,"Office and operating costs")
 	data.turn=int(data.turn)+1
 	if fortnight()==1: intake()
 	prepare_event()
+	generate_opportunities()
+	generate_sponsors()
 	save_career()
 	return true
