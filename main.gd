@@ -1,7 +1,8 @@
 extends Node3D
 
 const Sim = preload("res://table_sim.gd")
-const ENGINE_REVISION = "13"
+const ENGINE_REVISION = "14"
+const Referee=preload("res://referee.gd")
 const Arena=preload("res://arena.gd")
 const NAMES = ["Break Builder","Grinder","Long-Pot Ambusher","Technician","Escape Artist","Young Chaos Prodigy"]
 const SKILLS = [
@@ -51,6 +52,12 @@ var speed = 4.0
 var overhead = false
 var force_safety = false
 var chasing_snookers = false
+var pre_stroke:Dictionary={}
+var free_ball_available=false
+var free_nomination=-1
+var miss_sequence=0
+var miss_warning=false
+var cue_in_hand=false
 var messages: Array[String] = []
 var seed_value = 0
 var career_match = false
@@ -198,6 +205,12 @@ func start_match():
 	begin_frame()
 
 func begin_frame():
+	pre_stroke={}
+	free_ball_available=false
+	free_nomination=-1
+	miss_sequence=0
+	miss_warning=false
+	cue_in_hand=false
 	sim.rack()
 	scores = [0,0]
 	active = (frames[0]+frames[1])%2
@@ -245,6 +258,8 @@ func update_score():
 			snooker_label.text+="  •  %s NEEDS %d SNOOKER%s" % [who(behind),needed,"" if needed==1 else "S"]
 			if active==behind: snooker_label.text+="  •  SNOOKER MODE"
 	else: snooker_label.text="FRAME COMPLETE"
+	if free_ball_available: snooker_label.text+="  •  FREE BALL"
+	if miss_warning: snooker_label.text+="  •  FINAL MISS WARNING"
 	skill_label.text+="   |   Engine r"+ENGINE_REVISION
 	shot_button.disabled = shot_in_progress or match_over
 	safety_button.disabled = career_match or shot_in_progress or between_frames or match_over or active!=0
@@ -290,7 +305,16 @@ func next_shot():
 		for i in range(1,sim.balls.size()):
 			if sim.balls[i].live and int(sim.balls[i].value)==(1 if sim.reds()>0 else 2): reply_legal.append(i)
 	chasing_snookers=seek_snooker
+	free_nomination=-1
+	if free_ball_available and not seek_snooker:
+		free_nomination=Referee.choose_free_ball(sim,phase,skills)
+		if free_nomination>=0:
+			legal=[free_nomination]
+			say("%s nominates %s as a free ball." % [who(active),BALL_NAMES[sim.balls[free_nomination].value]])
+	capture_stroke()
 	var plan=sim.plan(legal,skills,force_safety or shot_count==0 or seek_snooker,must_attack and not seek_snooker,seek_snooker,reply_legal,phase,current_break>0)
+	free_ball_available=false
+	cue_in_hand=false
 	force_safety = false
 	nominated = sim.balls[plan.i].value
 	var description = "attempts the %s" % BALL_NAMES[nominated] if plan.pot else ("tries to lay a snooker on the %s" % BALL_NAMES[nominated] if seek_snooker else "plays safe / escape on %s" % BALL_NAMES[nominated])
@@ -322,66 +346,160 @@ func _process(delta):
 		if delay<=0.0:
 			next_shot()
 
-func resolve_shot():
-	var on = nominated if phase==0 else phase
-	var foul = 0
-	var points = 0
-	if sim.first_hit<0:
-		foul = maxi(4,on)
-	elif sim.balls[sim.first_hit].value!=on:
-		foul = maxi(4,maxi(on,sim.balls[sim.first_hit].value))
-	for i in sim.sunk:
-		var value: int = sim.balls[i].value
-		if value!=on:
-			foul = maxi(foul,maxi(4,maxi(on,value)))
+func skills_for(i:int)->Array:
+	return career_skills[i] if career_match else SKILLS[selected[i]]
+
+func capture_stroke():
+	pre_stroke={"balls":sim.balls.duplicate(true),"phase":phase,"remaining":sim.points_remaining(phase),"deficit":absi(scores[0]-scores[1]),"in_hand":cue_in_hand}
+
+func handle_foul(foul:int,wrong_contact:bool,old_phase:int):
+	var offender=active
+	var incoming=1-active
+	scores[incoming]+=foul
+	current_break=0
+	var old=Sim.new()
+	old.balls=pre_stroke.get("balls",sim.balls).duplicate(true)
+	var old_legal=old.legal_for_phase(old_phase)
+	var straight=Referee.full_contact(old,old_legal)
+	var next_phase=Referee.next_on(sim,old_phase)
+	var needed_before=int(pre_stroke.get("deficit",0))>int(pre_stroke.get("remaining",old.points_remaining(old_phase)))
+	var needed_after=absi(scores[0]-scores[1])>sim.points_remaining(next_phase)
+	var miss=Referee.is_miss(wrong_contact,needed_before,needed_after,miss_sequence,straight)
+	say(("Foul and a miss" if miss else "Foul")+" — %d points to %s." % [foul,who(incoming)])
+	free_ball_available=false
+	free_nomination=-1
+	if old_phase==7:
+		if scores[0]!=scores[1]:
+			finish_frame()
+			return
+		miss_sequence=0
+		miss_warning=false
+		active=incoming
+		phase=7
+		sim.respot(6)
+		Referee.place_in_d(sim,phase,skills_for(active))
+		cue_in_hand=true
+		return
+	if miss and straight and miss_warning and miss_sequence>=2:
+		say("Third consecutive miss after warning. %s forfeits the frame." % who(offender))
+		finish_frame(incoming)
+		return
+	var white_in_hand=not sim.balls[0].live
+	var free_after=false
+	if white_in_hand:
+		free_after=Referee.place_in_d(sim,next_phase,skills_for(incoming))
+	else:
+		free_after=sim.snooker_quality(sim.balls[0].p,sim.legal_for_phase(next_phase))>=1.0
+	var response=Referee.response(sim,old,next_phase,old_phase,skills_for(offender),skills_for(incoming),miss,miss_sequence+1 if straight else 0,free_after)
+	if response=="restore" and miss:
+		sim.balls=old.balls.duplicate(true)
+		phase=old_phase
+		active=offender
+		cue_in_hand=bool(pre_stroke.get("in_hand",false))
+		if straight:
+			miss_sequence+=1
+			if miss_sequence>=2:
+				miss_warning=true
+				say("Referee warns: another miss from this position loses the frame.")
 		else:
-			points += value
+			miss_sequence=0
+			miss_warning=false
+		say("%s requests replacement of all balls. %s plays again." % [who(incoming),who(offender)])
+	elif response=="again":
+		active=offender
+		phase=next_phase
+		miss_sequence=0
+		miss_warning=false
+		cue_in_hand=white_in_hand
+		if white_in_hand: Referee.place_in_d(sim,phase,skills_for(active))
+		say("%s asks %s to play again from the position left." % [who(incoming),who(offender)])
+	else:
+		active=incoming
+		phase=next_phase
+		miss_sequence=0
+		miss_warning=false
+		cue_in_hand=white_in_hand
+		free_ball_available=free_after
+		say("%s accepts the position." % who(incoming))
+		if free_ball_available: say("Referee: FREE BALL.")
+	sim.moving=false
+
+func resolve_shot():
+	var old_phase=phase
+	var on=nominated if phase==0 else phase
+	var free=free_nomination
+	var wrong_contact=sim.first_hit<0
+	if not wrong_contact:
+		wrong_contact=sim.first_hit!=free if free>=0 else int(sim.balls[sim.first_hit].value)!=on
+	var foul=0
+	var points=0
+	if wrong_contact:
+		foul=maxi(4,on)
+		if sim.first_hit>=0: foul=maxi(foul,int(sim.balls[sim.first_hit].value))
+		if free>=0: foul=maxi(foul,int(sim.balls[free].value))
+	var free_potted=false
+	var actual_potted=0
 	for i in sim.sunk:
-		var value: int = sim.balls[i].value
-		if value==0 or (value>1 and (phase<=1 or foul>0)):
-			sim.respot(i)
+		var value:int=sim.balls[i].value
+		if i==free: free_potted=true
+		elif value==on: actual_potted+=1
+		else: foul=maxi(foul,maxi(4,maxi(on,value)))
+	if free>=0:
+		points=on*(actual_potted+(1 if free_potted else 0)) if on==1 else (on if free_potted or actual_potted>0 else 0)
+	else: points=on*actual_potted
+	if free>=0 and foul==0 and points==0 and sim.balls[0].live:
+		var legal=sim.legal_for_phase(phase)
+		var count=0
+		for i in range(1,sim.balls.size()):
+			if sim.balls[i].live: count+=1
+		if count>2:
+			var cover=sim.snooker_quality(sim.balls[0].p,legal)
+			var live=sim.balls[free].live
+			sim.balls[free].live=false
+			var without=sim.snooker_quality(sim.balls[0].p,legal)
+			sim.balls[free].live=live
+			if cover>=1.0 and without<1.0: foul=maxi(4,maxi(on,int(sim.balls[free].value)))
+	for i in sim.sunk:
+		var value:int=sim.balls[i].value
+		if i==free or (value>1 and (phase<=1 or foul>0)): sim.respot(i)
+	free_nomination=-1
+	free_ball_available=false
 	if foul>0:
-		scores[1-active] += foul
-		say("Foul — %d points to %s." % [foul,who(1-active)])
-		end_visit()
-		phase = 1 if sim.reds()>0 else (2 if phase<=1 else phase)
+		handle_foul(foul,wrong_contact,old_phase)
+		if between_frames or match_over: return
 	elif points>0:
-		scores[active] += points
-		current_break += points
-		high_break[active] = maxi(high_break[active],current_break)
-		if chasing_snookers:
-			say("%s accidentally pots %d points during a snooker attempt." % [who(active),points])
+		miss_sequence=0
+		miss_warning=false
+		scores[active]+=points
+		current_break+=points
+		high_break[active]=maxi(high_break[active],current_break)
+		if chasing_snookers: say("%s accidentally pots %d points during a snooker attempt." % [who(active),points])
 		else: say("%s pots %d points. Break: %d." % [who(active),points,current_break])
-		if phase==1:
-			phase = 0
-		elif phase==0:
-			phase = 1 if sim.reds()>0 else 2
+		if phase==1: phase=0
+		elif phase==0: phase=1 if sim.reds()>0 else 2
 		elif phase==7:
 			if scores[0]==scores[1]:
 				sim.respot(6)
 				end_visit()
+				Referee.place_in_d(sim,7,skills_for(active))
+				cue_in_hand=true
 				say("Scores level — respotted black.")
 			else:
 				finish_frame()
 				return
 		else:
-			phase += 1
+			# A free ball alone does not remove the actual colour on.
+			if free<0 or actual_potted>0: phase+=1
 	else:
+		miss_sequence=0
+		miss_warning=false
 		say("No pot. Visit ends.")
 		end_visit()
-		phase = 1 if sim.reds()>0 else (2 if phase<=1 else phase)
-	# A final-black foul ends the frame, unless scores are tied.
-	if on==7 and phase==7 and foul>0:
-		if scores[0]!=scores[1]:
-			finish_frame()
-			return
-		say("Scores level — black remains in play.")
+		phase=Referee.next_on(sim,phase)
+	pre_stroke={}
 	if check_concession(): return
-	if not between_frames and not match_over and not sim.balls.is_empty():
-		var targets:Array[int]=[]
-		for i in range(1,sim.balls.size()):
-			if sim.balls[i].live and (int(sim.balls[i].value)==phase or (phase==0 and int(sim.balls[i].value)>1)): targets.append(i)
-		if not targets.is_empty() and sim.snooker_quality(sim.balls[0].p,targets)>=1.0: say("%s is snookered." % who(active))
+	var targets=sim.legal_for_phase(phase)
+	if not targets.is_empty() and sim.snooker_quality(sim.balls[0].p,targets)>=1.0: say("%s is snookered." % who(active))
 	sync_meshes()
 	update_score()
 
@@ -404,8 +522,8 @@ func end_visit():
 	current_break = 0
 	active = 1-active
 
-func finish_frame():
-	var winner = 0 if scores[0]>scores[1] else 1
+func finish_frame(forced_winner:int=-1):
+	var winner = forced_winner if forced_winner>=0 else (0 if scores[0]>scores[1] else 1)
 	frames[winner] += 1
 	say("%s wins the frame %d–%d." % [who(winner),scores[winner],scores[1-winner]])
 	between_frames = true
@@ -425,7 +543,7 @@ func checkpoint():
 	if not career_match or match_over or shot_in_progress: return
 	var balls: Array=[]
 	for b in sim.balls: balls.append({"value":b.value,"x":b.p.x,"y":b.p.y,"live":b.live})
-	Promoter.data["match_snapshot"]={"engine_revision":ENGINE_REVISION,"balls":balls,"scores":scores.duplicate(),"frames":frames.duplicate(),"active":active,"phase":phase,"nominated":nominated,"current_break":current_break,"high_break":high_break.duplicate(),"shot_count":shot_count,"between_frames":between_frames,"rng_state":str(sim.rng.state),"messages":Array(messages)}
+	Promoter.data["match_snapshot"]={"engine_revision":ENGINE_REVISION,"miss_sequence":miss_sequence,"miss_warning":miss_warning,"free_ball_available":free_ball_available,"cue_in_hand":cue_in_hand,"balls":balls,"scores":scores.duplicate(),"frames":frames.duplicate(),"active":active,"phase":phase,"nominated":nominated,"current_break":current_break,"high_break":high_break.duplicate(),"shot_count":shot_count,"between_frames":between_frames,"rng_state":str(sim.rng.state),"messages":Array(messages)}
 	Promoter.save_career()
 
 func restore_match(s: Dictionary):
@@ -443,6 +561,10 @@ func restore_match(s: Dictionary):
 	high_break=[int(s.high_break[0]),int(s.high_break[1])]
 	shot_count=int(s.shot_count)
 	between_frames=bool(s.between_frames)
+	miss_sequence=int(s.get("miss_sequence",0))
+	miss_warning=bool(s.get("miss_warning",false))
+	free_ball_available=bool(s.get("free_ball_available",false))
+	cue_in_hand=bool(s.get("cue_in_hand",false))
 	sim.rng.state=int(str(s.rng_state))
 	messages.assign(s.messages)
 	say("Match resumed — engine r"+ENGINE_REVISION+".")

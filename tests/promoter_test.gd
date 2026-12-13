@@ -171,7 +171,7 @@ func verify_resumed_match(s):
 	match_scene.update_camera()
 	check(match_scene.arena.camera.projection==Camera3D.PROJECTION_ORTHOGONAL,"Overhead camera optional")
 	check(match_scene.snooker_label.text.contains("2 SNOOKERS"),"New scoreboard active in old saved match")
-	check(s.data.match_snapshot.get("engine_revision","")=="13","Resumed checkpoint uses new engine revision")
+	check(s.data.match_snapshot.get("engine_revision","")=="14","Resumed checkpoint uses new engine revision")
 	# The actual resumed match must play a non-potting snooker attempt.
 	match_scene.next_shot()
 	check(match_scene.chasing_snookers,"Trailing striker enters snooker mode")
@@ -189,5 +189,51 @@ func verify_resumed_match(s):
 	match_scene.next_shot()
 	check(match_scene.between_frames and match_scene.frames==[2,1],"Resumed match automatically concedes at four snookers")
 	check(not match_scene.shot_in_progress,"Conceded frame does not play another shot")
+	verify_referee(match_scene)
 	root.remove_child(match_scene)
 	match_scene.free()
+
+func verify_referee(m):
+	var Ref=preload("res://referee.gd")
+	check(Ref.is_miss(true,false,false,0,true),"Wrong first contact is miss")
+	check(not Ref.is_miss(true,true,false,0,true),"Snookers required exception")
+	check(not Ref.is_miss(true,false,true,0,true),"Snookers required after stroke exception")
+	check(Ref.is_miss(true,true,true,1,true),"Restored full-ball sequence overrides score exception")
+	check(not Ref.is_miss(false,false,false,0,true),"Legal first contact not miss")
+	m.match_over=false
+	m.between_frames=false
+	m.frames=[0,0]
+	m.target_frames=5
+	m.scores=[0,0]
+	m.active=0
+	m.phase=2
+	m.current_break=0
+	m.miss_sequence=2
+	m.miss_warning=true
+	m.sim.rack()
+	for i in range(1,m.sim.balls.size()): m.sim.balls[i].live=i==1 or i==6
+	m.sim.balls[0].p=Vector2(-0.5,0.0)
+	m.sim.balls[1].p=Vector2(0.5,0.0)
+	m.capture_stroke()
+	m.sim.first_hit=-1
+	m.sim.sunk.clear()
+	m.resolve_shot()
+	check(m.frames==[0,1] and m.between_frames,"Third warned miss forfeits frame")
+	check(m.scores==[0,4],"Foul points retained")
+	m.between_frames=false
+	m.frames=[0,0]
+	m.scores=[0,0]
+	m.active=0
+	m.phase=2
+	m.current_break=0
+	m.miss_sequence=0
+	m.miss_warning=false
+	m.free_nomination=6
+	m.sim.rack()
+	for i in range(7,m.sim.balls.size()): m.sim.balls[i].live=false
+	m.capture_stroke()
+	m.sim.first_hit=6
+	m.sim.balls[6].live=false
+	m.sim.sunk.assign([6])
+	m.resolve_shot()
+	check(m.scores==[2,0] and m.phase==2 and m.sim.balls[6].live,"Free ball scores ball-on value and is respotted; actual yellow remains on")
