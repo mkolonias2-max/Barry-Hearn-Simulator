@@ -7,6 +7,7 @@ const R = 0.02625
 const DT = 1.0 / 240.0
 const POCKET = 0.058
 const DRAG = 0.49
+const SPIN_TRANSFER = 0.74
 const SPOTS = {2: Vector2(-1.05,0.29), 3: Vector2(-1.05,-0.29), 4: Vector2(-1.05,0), 5: Vector2(0,0), 6: Vector2(0.89,0), 7: Vector2(1.46,0)}
 var pockets: Array[Vector2] = []
 var balls: Array[Dictionary] = []
@@ -74,6 +75,7 @@ func step():
 		for j in range(i+1,balls.size()):
 			var b = balls[j]
 			if not b.live: continue
+			if a.v==Vector2.ZERO and b.v==Vector2.ZERO: continue
 			var d: Vector2 = b.p-a.p
 			var dist = d.length()
 			if dist >= R*2.0: continue
@@ -100,7 +102,7 @@ func step():
 			b.v += impulse
 			if i == 0 and first_hit < 0:
 				first_hit = j
-				a.v += n*rel*spin*0.26
+				a.v += n*rel*spin*SPIN_TRANSFER
 				spin = 0.0
 	moving = false
 	for b in balls:
@@ -181,30 +183,62 @@ func predicted_cue(candidate: Dictionary, speed: float, effect: float) -> Vector
 	var n: Vector2 = candidate.out
 	var aim: Vector2 = candidate.aim
 	var impact = sqrt(maxf(0.0,speed*speed-2.0*DRAG*candidate.distance))
-	var v = (aim-n*candidate.cut*0.97+n*candidate.cut*effect*0.26)*impact
+	var v = (aim-n*candidate.cut*0.97+n*candidate.cut*effect*SPIN_TRANSFER)*impact
 	var p: Vector2 = candidate.ghost+v*v.length()/(2.0*DRAG)
 	for k in range(4):
 		if abs(p.x)>L-R: p.x=sign(p.x)*(2.0*(L-R)-abs(p.x))
 		if abs(p.y)>W-R: p.y=sign(p.y)*(2.0*(W-R)-abs(p.y))
 	return p.clamp(Vector2(-L+R,-W+R),Vector2(L-R,W-R))
 
-func next_targets(i: int) -> Array[int]:
-	var result: Array[int] = []
-	var value: int = balls[i].value
+func legal_for_phase(phase:int)->Array[int]:
+	var result:Array[int]=[]
 	for j in range(1,balls.size()):
-		if j==i or not balls[j].live: continue
-		var v: int = balls[j].value
-		if value==1 and v>1: result.append(j)
-		elif value>1 and reds()>0 and v==1: result.append(j)
-		elif value>1 and reds()==0 and v==value+1: result.append(j)
+		if balls[j].live and (int(balls[j].value)==phase or (phase==0 and int(balls[j].value)>1)): result.append(j)
 	return result
 
-func position_quality(p: Vector2, targets: Array[int], ignored: int) -> float:
-	var best = 0.0
-	for candidate in pot_candidates(p,targets,ignored):
-		best = maxf(best,clampf(1.0-float(candidate.difficulty)/4.3,0.0,1.0))
+func next_phase(phase:int)->int:
+	if phase==1: return 0
+	if phase==0: return 1 if reds()>0 else 2
+	return phase+1
+
+func next_targets(i:int,phase:int=-1)->Array[int]:
+	if phase<0: phase=1 if int(balls[i].value)==1 else (0 if reds()>0 else int(balls[i].value))
+	var after=next_phase(phase)
+	return legal_for_phase(after)
+
+# Follow-through and pace are selected together. Favor a good angle on a high
+# value colour, not merely a nearby ball that happens to be visible.
+func continuation_quality(cue:Vector2,targets:Array[int],skills:Array,ignored:int=-1)->float:
+	var best=0.0
+	for c in pot_candidates(cue,targets,ignored):
+		var chance=pot_probability(c,skills,cue)
+		var value=int(balls[int(c.i)].value)
+		var score=chance*(0.78+float(value)*0.032)
+		best=maxf(best,score)
+	return best
+
+func predicted_position(c:Dictionary,speed:float,effect:float,phase:int,skills:Array)->float:
+	var dest=predicted_cue(c,speed,effect)
 	for hole in pockets:
-		if p.distance_to(hole)<POCKET*1.6: best-=0.8
+		if dest.distance_to(hole)<POCKET*1.35: return -0.75
+	var i=int(c.i)
+	var old:Vector2=balls[i].p
+	var was_live=bool(balls[i].live)
+	balls[i].live=false
+	if phase==0:
+		# A colour played after a red returns to its spot before the next shot.
+		balls[i].p=SPOTS.get(int(balls[i].value),old)
+		balls[i].live=true
+	var targets=legal_for_phase(next_phase(phase))
+	var q=continuation_quality(dest,targets,skills) if not targets.is_empty() else 0.85
+	balls[i].p=old
+	balls[i].live=was_live
+	return q
+
+func position_quality(p:Vector2,targets:Array[int],ignored:int)->float:
+	var best=0.0
+	for candidate in pot_candidates(p,targets,ignored):
+		best=maxf(best,clampf(1.0-float(candidate.difficulty)/4.3,0.0,1.0))
 	return best
 
 # Contact tolerance shrinks for long, thin shots; angle error grows with cue travel.
@@ -212,9 +246,9 @@ func pot_probability(c:Dictionary,skills:Array,cue:Vector2)->float:
 	var routine=float(c.distance)<0.95 and float(c.cut)>0.72 and float(c.path)<1.1
 	var skill=float(skills[1] if routine else skills[0])
 	var ability=(skill*0.60+float(skills[4])*0.40)/20.0
-	var difficulty=float(c.distance)*0.30+float(c.path)*0.29+pow(1.0-float(c.cut),1.25)*1.65
+	var difficulty=float(c.distance)*0.24+float(c.path)*0.23+pow(1.0-float(c.cut),1.25)*1.52
 	var rail=0.16 if abs(cue.x)>L-0.10 or abs(cue.y)>W-0.10 else 0.0
-	return clampf(1.10+ability*0.17-difficulty-rail,0.015,0.985)
+	return clampf(1.06+ability*0.23-difficulty-rail,0.015,0.985)
 
 func best_reply(cue:Vector2,legal:Array[int],skills:Array)->float:
 	var best=0.0
@@ -381,42 +415,96 @@ func verified_snooker_safety(candidates:Array,legal:Array[int],targets:Array[int
 	# A snookered striker may need an escape; never convert that into a pot attempt.
 	return fallback
 
-func plan(legal:Array[int],skills:Array,safety_only:bool=false,must_attack:bool=false,seek_snooker:bool=false,reply_legal:Array[int]=[])->Dictionary:
+# Run the actual physics for a small, ranked shortlist of nominal scoring shots.
+# Planning sees no random execution error: the selected shot is struck only once
+# with the player's skill-dependent error. No rerolls or artificial points.
+func preview_attack(c:Dictionary,phase:int,skills:Array)->Dictionary:
+	var trial=get_script().new()
+	trial.balls=balls.duplicate(true)
+	trial.strike(c.aim,float(c.speed),float(c.spin))
+	for tick in range(2400):
+		if not trial.moving: break
+		trial.step()
+	var i=int(c.i)
+	var on=int(balls[i].value)
+	if trial.moving or trial.first_hit<0 or int(trial.balls[trial.first_hit].value)!=on or not trial.sunk.has(i): return {"ok":false}
+	for j in trial.sunk:
+		if int(trial.balls[j].value)!=on: return {"ok":false}
+		if phase==0: trial.respot(j)
+	var after=trial.next_phase(phase)
+	var targets=trial.legal_for_phase(after)
+	var q=trial.continuation_quality(trial.balls[0].p,targets,skills) if not targets.is_empty() else 0.85
+	# Penalise cue ball on a cushion: bridge and cueing options become restricted.
+	var white:Vector2=trial.balls[0].p
+	if abs(white.x)>L-0.085 or abs(white.y)>W-0.085: q*=0.83
+	return {"ok":true,"position":q}
+
+func select_attack(legal:Array[int],skills:Array,phase:int,in_break:bool)->Dictionary:
 	var cue:Vector2=balls[0].p
+	var candidates=pot_candidates(cue,legal)
+	var options:Array=[]
+	var positional=0.75+float(skills[1]+skills[2])/40.0
+	for c in candidates:
+		var chance=pot_probability(c,skills,cue)
+		if chance<0.24: continue
+		# Filter clearly speculative long shots, but do not discard good starters.
+		var minimum=sqrt(2.0*DRAG*(float(c.distance)+(float(c.path)+0.045)/maxf(0.06,pow(float(c.cut)*0.97,2)))+0.07)
+		if minimum>4.5: continue
+		var max_spin=float(skills[5])/20.0
+		for factor in [1.0,1.16,1.38,1.65]:
+			var speed=minf(4.5,minimum*factor)
+			for effect in [-max_spin,-max_spin*0.5,0.0,max_spin*0.5,max_spin]:
+				var position=predicted_position(c,speed,effect,phase,skills)
+				var value=int(balls[int(c.i)].value)
+				var rating=chance*(1.9+position*positional+float(value)*0.065)-0.07*(factor-1.0)
+				var option:Dictionary=c.duplicate()
+				option["speed"]=speed
+				option["spin"]=effect
+				option["chance"]=chance
+				option["rating"]=rating
+				options.append(option)
+	options.sort_custom(func(a,b): return float(a.rating)>float(b.rating))
+	# Keep variety: don't let twenty variants of one pot crowd out every other ball.
+	var shortlist:Array=[]
+	var counts:Dictionary={}
+	for option in options:
+		var key=str(option.i)
+		if int(counts.get(key,0))>=4: continue
+		shortlist.append(option)
+		counts[key]=int(counts.get(key,0))+1
+		if shortlist.size()>=10: break
 	var best:Dictionary={}
 	var quality=-INF
-	var safety:Dictionary={}
-	var safe_value=-0.65
+	for c in shortlist:
+		var result=preview_attack(c,phase,skills)
+		if not result.ok: continue
+		var chance=float(c.chance)
+		var points=int(balls[int(c.i)].value)
+		var position=float(result.position)
+		var score=chance*(1.65+position*(positional+0.85)+points*0.075)
+		# Mid-break a route to the next ball is especially important.
+		if in_break: score+=position*0.25
+		if score>quality:
+			quality=score
+			best=c.duplicate()
+			best["position"]=position
+			best["utility"]=score
+		if chance>0.88 and position>0.88: break
+	return best
+
+func plan(legal:Array[int],skills:Array,safety_only:bool=false,must_attack:bool=false,seek_snooker:bool=false,reply_legal:Array[int]=[],phase:int=-1,in_break:bool=false)->Dictionary:
+	var cue:Vector2=balls[0].p
+	if phase<0: phase=1 if int(balls[legal[0]].value)==1 else (0 if reds()>0 else int(balls[legal[0]].value))
+	var best:Dictionary={}
 	if not safety_only and not seek_snooker:
-		var candidates=pot_candidates(cue,legal)
-		candidates.sort_custom(func(a,b): return a.difficulty<b.difficulty)
-		for c in candidates.slice(0,10):
-			var speed=sqrt(2.0*DRAG*(c.distance+(c.path+0.12)/maxf(0.06,pow(c.cut*0.97,2)))+0.12)
-			if speed>4.5: continue
-			var chance=pot_probability(c,skills,cue)
-			var targets=next_targets(c.i)
-			var max_spin=float(skills[5])/20.0
-			for effect in [-max_spin,0.0,max_spin]:
-				var predicted=predicted_cue(c,speed,effect)
-				var position=position_quality(predicted,targets,c.i) if not targets.is_empty() else 0.65
-				var miss_risk=best_reply(predicted,legal,skills)
-				var value=chance*(1.7+position*1.1)-(1.0-chance)*(0.45+miss_risk*0.85)
-				# Tactical players require a stronger reason to risk leaving an easy starter.
-				value-=float(skills[8])/20.0*(1.0-chance)*0.13
-				if value>quality:
-					quality=value
-					best=c.duplicate()
-					best["speed"]=speed
-					best["spin"]=effect
-					best["chance"]=chance
-	var threshold=0.26+float(skills[8])/20.0*0.10
-	if must_attack: threshold=0.21
-	# Good scoring chances should not be overridden by a theoretical perfect safety.
-	var attack_clear=not best.is_empty() and float(best.chance)>=0.49
+		best=select_attack(legal,skills,phase,in_break)
+	var safety:Dictionary={}
+	var threshold=0.28+float(skills[8])/20.0*0.08
+	if must_attack or in_break: threshold=0.24
+	var attack_clear=not best.is_empty() and float(best.chance)>=threshold
 	if not attack_clear:
 		safety=plan_safety(legal,skills,seek_snooker,reply_legal)
-		safe_value=float(safety.get("utility",-0.65))
-	if not best.is_empty() and (attack_clear or (float(best.chance)>=threshold and quality>=safe_value-0.32)):
+	if attack_clear:
 		var routine=float(best.distance)<0.95 and float(best.cut)>0.72 and float(best.path)<1.1
 		var control=float(skills[1] if routine else skills[0])*0.56+float(skills[4])*0.34+float(skills[9])*0.10
 		if reds()==0: control=control*0.8+float(skills[10])*0.2
@@ -426,11 +514,10 @@ func plan(legal:Array[int],skills:Array,safety_only:bool=false,must_attack:bool=
 		var mm=(0.12+(20.0-control)*0.07)*(0.62 if routine else 1.0+distance*0.8+path*0.8+(1.0-cut)*4.0)
 		if abs(cue.x)>L-0.10 or abs(cue.y)>W-0.10: mm+=(20.0-float(skills[6]))*0.08
 		var angle=rng.randfn(0,mm/1000.0/maxf(0.07,distance))
-		# Difficult attempts have a realistic execution spread even for elite players.
 		if not routine and rng.randf()>float(best.chance):
 			angle+=(1.0 if rng.randf()<0.5 else -1.0)*(0.003+0.005*rng.randf())/maxf(0.15,distance)
 		var spin_error=(20.0-float(skills[2]+skills[3])*0.5)*0.009
-		return {"i":best.i,"dir":Vector2(best.aim).rotated(angle),"speed":best.speed*clampf(1.0+rng.randfn(0,0.004+(20.0-float(skills[2]))*0.0008),0.94,1.06),"spin":clampf(best.spin+rng.randfn(0,spin_error),-1.0,1.0),"pot":true}
+		return {"i":best.i,"dir":Vector2(best.aim).rotated(angle),"speed":best.speed*clampf(1.0+rng.randfn(0,0.003+(20.0-float(skills[2]))*0.0007),0.94,1.06),"spin":clampf(best.spin+rng.randfn(0,spin_error),-1.0,1.0),"pot":true}
 	if not safety.is_empty():
 		if not seek_snooker: safety.dir=Vector2(safety.dir).rotated(rng.randfn(0,0.00014*(21-float(skills[7]))))
 		return safety

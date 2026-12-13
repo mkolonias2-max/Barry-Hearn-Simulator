@@ -111,5 +111,35 @@ func _initialize():
 	chase.strike(chase_plan.dir,chase_plan.speed,chase_plan.spin)
 	settle(chase)
 	check(chase.first_hit==1 and chase.sunk.is_empty(),"Snooker mode preserves easy yellow and contacts legally")
+	# A sequence of reds/colours is a better check than isolated potting.
+	var chain=Sim.new()
+	chain.rng.seed=121
+	chain.add_ball(0,Vector2(0,-0.4))
+	chain.add_ball(5,Vector2(0,0.58))
+	chain.add_ball(1,Vector2(0,0.10))
+	var red:Array[int]=[2]
+	check(chain.next_targets(2,1)==[1],"After red select a colour")
+	chain.balls[2].live=false
+	check(chain.next_targets(1,0).is_empty(),"After last red and nominated colour, yellow is next")
+	chain.add_ball(2,Vector2(-1.05,0.29))
+	check(chain.next_targets(1,0)==[3],"Last nominated colour leads to yellow, not next higher colour")
+	# Score a red and a colour using physics, retaining actual cue position.
+	var visit=Sim.new()
+	visit.rng.seed=7
+	visit.add_ball(0,Vector2(-0.2,-0.25))
+	visit.add_ball(1,Vector2(0,0.55))
+	visit.add_ball(5,Vector2(0,-0.55))
+	var elite=[19,20,20,19,20,20,19,18,19,19,19]
+	var first=visit.plan([1],elite,false,false,false,[],1,false)
+	check(first.pot,"Break starter selected")
+	visit.strike(first.dir,first.speed,first.spin)
+	settle(visit)
+	check(visit.sunk.has(1) and not visit.sunk.has(0),"Opening red potted legally")
+	if visit.sunk.has(1) and visit.balls[0].live and visit.balls[2].live:
+		var second=visit.plan([2],elite,false,false,false,[],0,true)
+		check(second.pot,"Position retained for colour")
+		visit.strike(second.dir,second.speed,second.spin)
+		settle(visit)
+		check(visit.sunk.has(2) and not visit.sunk.has(0),"Consecutive colour potted legally")
 	if failures==0: print("Physics checks passed")
 	quit(0 if failures==0 else 1)

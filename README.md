@@ -11,3 +11,5 @@ Stable limit: 10. Player-led renewal offers arrive two turns before expiry; earl
 Tactical rebalance: reasonable pots receive greater attacking utility, snooker-seeking safeties score cover by balls not on, scoreboard shows points remaining and conventional foul-equivalent snookers required. At four required snookers the game automatically concedes the frame (house simulation policy, not a mandatory real-world rule).
 
 Engine r11: when chasing snookers, safety candidates are replayed in the actual planar physics before selection to avoid accidental pots and favour legal contact and cover. If no verified non-potting contact is found, the engine can still attempt an imperfect safety or escape. Accidental pots remain legal scoring outcomes.
+
+Engine r12: attacking shots search pace and spin combinations, evaluate nominal physics outcomes for a bounded shortlist and value the actual next-ball opportunity after respotting. A single skill-dependent execution error is applied to the selected shot. More effective draw/follow; correct last-red colour transition. No artificial break awards. Full-frame break distributions still require tuning.
