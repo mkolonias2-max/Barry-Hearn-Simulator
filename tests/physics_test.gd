@@ -58,5 +58,16 @@ func _initialize():
 		if trial.sunk.has(1) and not trial.sunk.has(0): made+=1
 	print("Routine pot conversion: %d/40" % made)
 	check(made>=34,"Routine pot conversion >=85%")
+	var difficult=Sim.new()
+	difficult.add_ball(0,Vector2(-1.55,0))
+	difficult.add_ball(1,Vector2(1.25,0))
+	var hard_legal:Array[int]=[1]
+	var hard=difficult.plan(hard_legal,[19,19,19,19,19,19,19,19,19,19,19])
+	check(not hard.pot,"Elite player declines speculative long thin pot")
+	var forced=Sim.new()
+	forced.add_ball(0,Vector2(-0.15,0.05))
+	forced.add_ball(1,Vector2(0,0.48))
+	var force_legal:Array[int]=[1]
+	check(not forced.plan(force_legal,[19,19,19,19,19,19,19,19,19,19,19],true).pot,"Forced safety never attacks")
 	if failures==0: print("Physics checks passed")
 	quit(0 if failures==0 else 1)

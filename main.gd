@@ -313,7 +313,7 @@ func next_shot():
 		return
 	var skills: Array = career_skills[active] if career_match else SKILLS[selected[active]]
 	var remaining = sim.reds()*8+27 if phase<=1 else int((phase+7)*(8-phase)/2)
-	var must_attack = scores[1-active]-scores[active]>remaining-8 or shot_count>120
+	var must_attack = scores[1-active]-scores[active]>remaining*0.7 and scores[1-active]-scores[active]<=remaining
 	var plan = sim.plan(legal,skills,force_safety or shot_count==0,must_attack)
 	force_safety = false
 	nominated = sim.balls[plan.i].value

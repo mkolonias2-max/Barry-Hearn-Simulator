@@ -127,6 +127,7 @@ func shell():
 		var caption=item
 		if item=="Business" and (Promoter.data.opportunities.size()+Promoter.data.sponsor_offers.size())>0: caption+=" (%d)" % (Promoter.data.opportunities.size()+Promoter.data.sponsor_offers.size())
 		if item=="Development" and Promoter.needs_review(): caption+=" !"
+		if item=="Stable" and not Promoter.data.renewal_offers.is_empty(): caption+=" !"
 		var b=button(sidebar,caption,func(): status=""; show_page(item),page==item)
 		b.alignment=HORIZONTAL_ALIGNMENT_LEFT
 	var spacer=Control.new()
@@ -204,11 +205,13 @@ func show_saves():
 				Promoter.new_career(field.text.strip_edges() if not field.text.strip_edges().is_empty() else "Barry Hearn")
 				show_page("Overview")
 			,true)
+			button(p,"Import save",func(): transfer_dialog(n,true))
 		else:
 			title(p,str(d.name))
 			muted(p,"Season %d  •  Fortnight %d" % [int((int(d.turn)-1)/26)+1,(int(d.turn)-1)%26+1])
 			text(p,Promoter.money(int(d.cash)),26,MINT)
 			button(p,"Continue career",func(): Promoter.load_slot(n); show_page("Overview"),true)
+			button(p,"Export save",func(): transfer_dialog(n,false))
 	if not Promoter.data.is_empty():
 		button(v,"Return to current career",func(): show_page("Overview"))
 
@@ -223,7 +226,7 @@ func overview():
 	metric(stats,"REPUTATION",str(Promoter.data.rep)+"/100","Public standing")
 	metric(stats,"TV LEVERAGE",str(Promoter.data.tv)+"/100","Broadcast power")
 	metric(stats,"HEAT",str(Promoter.data.heat)+"/100","Pressure on the business")
-	metric(stats,"STABLE",str(Promoter.signed_ids().size()),"Represented players")
+	metric(stats,"STABLE",str(Promoter.signed_ids().size())+"/10","Represented players")
 	var split=row(body)
 	var l=column(split)
 	grow(l)
@@ -286,11 +289,11 @@ func scouting():
 func stable():
 	var p=card(body)
 	title(p,"Your represented players")
-	muted(p,"Negotiate renewals, inspect attributes and monitor their world rankings.")
+	muted(p,"%d / 10 represented • Players propose extensions before expiry." % Promoter.signed_ids().size())
 	if Promoter.signed_ids().is_empty(): muted(p,"No signed players yet. Visit Scouting or Rankings.")
 	for id in Promoter.signed_ids():
 		var c=Promoter.data.contracts[str(id)]
-		player_row(body,id,"World #%d  •  %s/year  •  %d%% commission  •  %d turns remaining" % [Promoter.rank_of(id),Promoter.money(int(c.annual)),c.commission,int(c.end)-int(Promoter.data.turn)])
+		player_row(body,id,"World #%d  •  %s/year  •  %d%% commission  •  %d turns remaining%s" % [Promoter.rank_of(id),Promoter.money(int(c.annual)),c.commission,int(c.end)-int(Promoter.data.turn),"  •  EXTENSION OFFER" if Promoter.data.renewal_offers.has(str(id)) and not Promoter.data.renewal_offers[str(id)].declined else ""])
 
 func player_detail():
 	var id=selected_player
@@ -316,21 +319,55 @@ func player_detail():
 	if p.has("potential"): muted(a,"Scouting assessment: development ceiling varies by skill; character is revealed through results.")
 	title(b,"Representation contract")
 	var signed=Promoter.data.contracts.has(str(id))
-	muted(b,"Current agreement" if signed else "Negotiate a new deal. Longer contracts and higher commissions require better terms.")
 	var c:Dictionary=Promoter.data.contracts.get(str(id),{})
-	var term=spin(b,"Contract years",1,10,1,int((int(c.get("end",int(Promoter.data.turn)+78))-int(Promoter.data.turn))/26) if signed else 3)
-	var annual=spin(b,"Annual guarantee (£)",5000,350000,5000,int(c.get("annual",25000 if not p.pro else 100000)))
-	var commission=spin(b,"Prize commission (%)",5,40,1,int(c.get("commission",15)))
-	if not signed and not p.pro and int(Promoter.data.signings)==1: muted(b,"Signing this second prospect forfeits next year’s intake.")
-	var submit=button(b,"Submit renewal" if signed else "Submit offer",func():
-		status=Promoter.renew(id,int(term.value),int(annual.value),int(commission.value)) if signed else Promoter.offer(id,int(term.value),int(annual.value),int(commission.value))
-		show_page("Player")
-	,true)
-	submit.disabled=not signed and not p.pro and (not Promoter.data.prospects.has(id) or int(Promoter.data.signings)>=Promoter.sign_limit())
+	if signed:
+		muted(b,"%s/year • %d%% commission • expires turn %d" % [Promoter.money(int(c.annual)),c.commission,c.end])
+		if c.has("extension"):
+			var e:Dictionary=c.extension
+			text(b,"Extension agreed",21,MINT)
+			muted(b,"%s/year • %d%% • through turn %d" % [Promoter.money(int(e.annual)),e.commission,e.end])
+		elif Promoter.data.renewal_offers.has(str(id)):
+			var o:Dictionary=Promoter.data.renewal_offers[str(id)]
+			if bool(o.declined): muted(b,"Extension declined. Player will leave at expiry.")
+			else:
+				text(b,"Player's extension offer",23,GOLD)
+				muted(b,"%d years • %s/year • %d%% commission" % [o.years,Promoter.money(int(o.annual)),o.commission])
+				button(b,"Accept player's terms",func(): status=Promoter.renew(id,int(o.years),int(o.annual),int(o.commission)); show_page("Player"),true)
+				var term=spin(b,"Counter: years",1,10,1,int(o.years))
+				var annual=spin(b,"Counter: guarantee (£)",5000,350000,500,int(o.annual))
+				var commission=spin(b,"Counter: commission (%)",5,40,1,int(o.commission))
+				var counter=button(b,"Counteroffer",func(): status=Promoter.renew(id,int(term.value),int(annual.value),int(commission.value)); show_page("Player"))
+				counter.disabled=bool(o.countered)
+				button(b,"Decline extension",func(): Promoter.decline_renewal(id); show_page("Player"))
+		else: muted(b,"A renewal proposal will arrive close to expiry.")
+		var cost=Promoter.release_cost(id)
+		muted(b,"Release buyout: "+Promoter.money(cost))
+		button(b,"Release player…",func(): confirm_release(id,cost))
+	else:
+		muted(b,"Negotiate a new representation agreement.")
+		var term=spin(b,"Contract years",1,10,1,3)
+		var annual=spin(b,"Annual guarantee (£)",5000,350000,5000,25000 if not p.pro else 100000)
+		var commission=spin(b,"Prize commission (%)",5,40,1,15)
+		if not p.pro and int(Promoter.data.signings)==1: muted(b,"Signing this second prospect forfeits next year’s intake.")
+		if Promoter.signed_ids().size()>=10: muted(b,"Stable full. Release a player before signing.")
+		var submit=button(b,"Submit offer",func():
+			status=Promoter.offer(id,int(term.value),int(annual.value),int(commission.value))
+			show_page("Player")
+		,true)
+		submit.disabled=Promoter.signed_ids().size()>=10 or (not p.pro and (not Promoter.data.prospects.has(id) or int(Promoter.data.signings)>=Promoter.sign_limit()))
 	if signed:
 		var train=card(body)
 		title(train,"Individual development")
 		training_control(train,id)
+
+func confirm_release(id:int,cost:int):
+	var dialog=ConfirmationDialog.new()
+	dialog.title="Release "+Promoter.player(id).name+"?"
+	dialog.dialog_text="This ends representation and coaching. Remaining guarantee: "+Promoter.money(cost)+". The player remains on tour."
+	dialog.confirmed.connect(func(): status=Promoter.release_player(id); show_page("Stable"))
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered(Vector2i(640,240))
 
 func spin(parent:Control,label:String,min_value:int,max_value:int,step:int,value:int)->SpinBox:
 	muted(parent,label)
@@ -534,3 +571,34 @@ func history():
 		var m=Promoter.data.history[i]
 		muted(h,"%s • %s" % [m.event,m.round])
 		text(h,"%s  %d–%d  %s" % [Promoter.player(m.a).name,m.af,m.bf,Promoter.player(m.b).name],18)
+
+func transfer_dialog(n:int,importing:bool):
+	var dialog=AcceptDialog.new()
+	dialog.title="Import portable career" if importing else "Export portable career"
+	dialog.ok_button_text="Close"
+	add_child(dialog)
+	var v=column(dialog)
+	v.custom_minimum_size=Vector2(760,420)
+	muted(v,"Paste a previously exported save code." if importing else "Copy this complete save code to a notes app or text file. It contains your full career and match checkpoint.")
+	var editor=TextEdit.new()
+	editor.custom_minimum_size=Vector2(730,300)
+	editor.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	editor.wrap_mode=TextEdit.LINE_WRAPPING_BOUNDARY
+	v.add_child(editor)
+	if importing:
+		button(v,"Paste from clipboard",func(): editor.text=DisplayServer.clipboard_get())
+		var result=text(v,"",16,GOLD,true)
+		button(v,"Import into slot %d" % n,func():
+			var message=Promoter.import_save(n,editor.text)
+			if message=="Career imported successfully.":
+				status=message
+				show_page("Overview")
+			else: result.text=message
+		,true)
+	else:
+		editor.text=Promoter.export_save(n)
+		editor.editable=false
+		button(v,"Copy complete save code",func(): DisplayServer.clipboard_set(editor.text))
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered(Vector2i(800,510))

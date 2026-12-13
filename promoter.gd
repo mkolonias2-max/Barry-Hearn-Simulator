@@ -176,6 +176,7 @@ func sign_limit()->int:
 func offer(id:int,years:int,annual:int,commission:int)->String:
 	var p=player(id)
 	if data.contracts.has(str(id)): return "Already represented."
+	if data.contracts.size()>=10: return "Stable is full (10 players)."
 	var youth=not bool(p.pro)
 	if youth and (not data.prospects.has(id) or int(data.signings)>=sign_limit()): return "No intake signing available."
 	var minimum=roundi(average(id)*180.0) if youth else roundi(average(id)*average(id)*12.0)
@@ -196,17 +197,81 @@ func offer(id:int,years:int,annual:int,commission:int)->String:
 	save_career()
 	return "Accepted. Contract signed."
 
+func generate_renewals():
+	for id in signed_ids():
+		var key=str(id)
+		var c:Dictionary=data.contracts[key]
+		if c.has("extension") or int(c.end)-int(data.turn)>2 or data.renewal_offers.has(key): continue
+		var form=recent_form(id)
+		var annual=roundi(maxf(float(c.annual)*1.04,average(id)*average(id)*9.0)*(1.0+mini(int(form.wins),8)*0.025)/500.0)*500
+		data.renewal_offers[key]={"annual":annual,"years":rng.randi_range(2,4),"commission":int(c.commission),"expires":int(c.end),"countered":false,"declined":false}
+		note(player(id).name+" has proposed a contract extension: "+money(annual)+"/year.")
+
 func renew(id:int,years:int,annual:int,commission:int)->String:
-	if not data.contracts.has(str(id)): return "No active contract."
-	var minimum=roundi(average(id)*average(id)*9.0)
-	if annual<minimum*(1.0+maxi(0,years-3)*0.05+maxi(0,commission-12)*0.02): return "Renewal rejected. The player wants a stronger package."
-	data.contracts[str(id)]={"annual":annual,"commission":commission,"start":int(data.turn),"end":int(data.turn)+years*26}
-	note(player(id).name+" agrees a renewal.")
+	var key=str(id)
+	if not data.contracts.has(key) or not data.renewal_offers.has(key): return "Wait for the player's extension offer."
+	var o:Dictionary=data.renewal_offers[key]
+	if bool(o.declined) or int(data.turn)>=int(o.expires): return "Offer no longer available."
+	if years<1 or years>10 or annual<5000 or commission<5 or commission>40: return "Invalid terms."
+	var original=years==int(o.years) and annual==int(o.annual) and commission==int(o.commission)
+	if not original:
+		if bool(o.countered): return "The original offer is final."
+		o.countered=true
+		var value=float(annual)/maxi(1,int(o.annual))-(commission-int(o.commission))*0.025-maxi(0,years-int(o.years))*0.035
+		if rng.randf()>clampf(0.55+(value-0.9)*2.0,0.0,0.98):
+			save_career()
+			return "Counteroffer rejected. Original terms remain available."
+	var start=int(data.contracts[key].end)
+	# Extension preserves the original agreement until its expiry.
+	data.contracts[key]["extension"]={"annual":annual,"commission":commission,"start":start,"end":start+years*26}
+	data.renewal_offers.erase(key)
+	note(player(id).name+" agrees a %d-year extension." % years)
 	save_career()
 	return "Renewal accepted."
 
+func decline_renewal(id:int):
+	var key=str(id)
+	if data.renewal_offers.has(key):
+		data.renewal_offers[key].declined=true
+		note(player(id).name+" will leave when the current contract expires.")
+		save_career()
+
+func release_cost(id:int)->int:
+	var c:Dictionary=data.contracts.get(str(id),{})
+	if c.is_empty(): return 0
+	# Buy out the remaining guaranteed salary, including an agreed extension.
+	var remaining=maxi(0,int(c.end)-int(data.turn))
+	var cost=roundi(float(c.annual)*remaining/26.0)
+	if c.has("extension"):
+		var e:Dictionary=c.extension
+		cost+=roundi(float(e.annual)*(int(e.end)-int(e.start))/26.0)
+	return cost
+
+func remove_representation(id:int):
+	var key=str(id)
+	clear_sparring(id)
+	data.contracts.erase(key)
+	data.training.erase(key)
+	data.sponsors.erase(key)
+	data.sponsor_offers.erase(key)
+	data.renewal_offers.erase(key)
+	# Keep player identity, ranking, prize history and past income intact.
+
+func release_player(id:int)->String:
+	if not data.contracts.has(str(id)): return "Player not represented."
+	var cost=release_cost(id)
+	if int(data.cash)<cost: return "Insufficient cash for the remaining guarantee."
+	if cost>0: transaction(-cost,"Contract buyout: "+player(id).name)
+	remove_representation(id)
+	note(player(id).name+" has been released.")
+	save_career()
+	return "Player released. Stable place available."
+
 func migrate():
-	if int(data.get("systems_version",0))>=2: return
+	if not data.has("renewal_offers"): data["renewal_offers"]={}
+	if int(data.get("systems_version",0))>=2:
+		generate_renewals()
+		return
 	data["systems_version"]=2
 	data["blocked_intake_year"]=year()+1 if int(data.get("signings",0))>=2 else 0
 	data["opportunities"]=[]
@@ -227,6 +292,7 @@ func migrate():
 	for id in signed_ids():
 		var old:Dictionary=data.training.get(str(id),{})
 		start_auto_training(id,int(old.get("skill",-1)))
+	generate_renewals()
 
 func cap_for(id:int,skill:int)->int:
 	return int(player(id).get("potential",[100,100,100,100,100,100,100,100,100,100,100])[skill])
@@ -640,17 +706,57 @@ func advance()->bool:
 		var c:Dictionary=data.contracts[key]
 		transaction(-roundi(int(c.annual)/26.0),player(int(key)).name+" guarantee")
 		if int(data.turn)+1>=int(c.end):
-			note(player(int(key)).name+" contract expired.")
-			data.contracts.erase(key)
-			data.training.erase(key)
-			clear_sparring(int(key))
-			data.sponsors.erase(key)
-			data.sponsor_offers.erase(key)
+			if c.has("extension"):
+				data.contracts[key]=c.extension
+				data.renewal_offers.erase(key)
+				note(player(int(key)).name+" begins the agreed extension.")
+			else:
+				note(player(int(key)).name+" contract expired.")
+				remove_representation(int(key))
 	transaction(-4000,"Office and operating costs")
 	data.turn=int(data.turn)+1
 	if fortnight()==1: intake()
 	prepare_event()
 	generate_opportunities()
 	generate_sponsors()
+	generate_renewals()
 	save_career()
 	return true
+
+func export_save(n:int)->String:
+	var saved:Dictionary=data if n==slot and not data.is_empty() else read_slot(n)
+	if saved.is_empty(): return ""
+	return JSON.stringify({"format":"BHS-save","version":1,"career":saved})
+
+func valid_save(d:Dictionary)->bool:
+	for k in ["name","turn","cash","rep","tv","heat","players","contracts","training","prospects","signings","event","fixture","match_snapshot","ledger","history","transactions","champions","season_winners","news","rng_state","xp","action"]:
+		if not d.has(k): return false
+	if not d.players is Array or d.players.is_empty() or not d.contracts is Dictionary or d.contracts.size()>10: return false
+	if not d.training is Dictionary or not d.event is Dictionary or not d.fixture is Dictionary: return false
+	for i in range(d.players.size()):
+		var p=d.players[i]
+		if not p is Dictionary or not p.has("skills") or not p.skills is Array or p.skills.size()!=11 or int(p.get("id",-1))!=i: return false
+		for k in ["name","age","focus","volatility","pro"]:
+			if not p.has(k): return false
+	for key in d.contracts:
+		if not str(key).is_valid_int() or int(key)<0 or int(key)>=d.players.size(): return false
+		var c=d.contracts[key]
+		if not c is Dictionary: return false
+		for k in ["annual","commission","start","end"]:
+			if not c.has(k): return false
+	return int(d.turn)>=1
+
+func import_save(n:int,code:String)->String:
+	if n<1 or n>3: return "Invalid save slot."
+	if not read_slot(n).is_empty(): return "Import into an empty slot to protect your existing career."
+	var wrapper=JSON.parse_string(code)
+	if not wrapper is Dictionary or wrapper.get("format","")!="BHS-save" or int(wrapper.get("version",0))!=1: return "Invalid Barry Hearn save."
+	if not wrapper.get("career",null) is Dictionary or not valid_save(wrapper.career): return "Save data is incomplete or invalid."
+	slot=n
+	data=wrapper.career
+	menu_seen=true
+	match_requested=false
+	rng.state=int(str(data.rng_state))
+	migrate()
+	save_career()
+	return "Career imported successfully."

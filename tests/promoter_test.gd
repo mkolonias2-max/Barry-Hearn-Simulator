@@ -81,5 +81,29 @@ func run():
 	s.data.turn=53
 	s.intake()
 	check(s.data.prospects.size()==2 and s.sign_limit()==2,"Intake resumes following year")
+	# Extension terms are player-initiated; old deal remains until expiry.
+	s.data.contracts[str(id)].end=int(s.data.turn)+2
+	s.generate_renewals()
+	check(s.data.renewal_offers.has(str(id)),"Player proposes extension before expiry")
+	var renewal=s.data.renewal_offers[str(id)]
+	var old_end=int(s.data.contracts[str(id)].end)
+	check(s.renew(id,int(renewal.years),int(renewal.annual),int(renewal.commission))=="Renewal accepted.","Accept requested terms")
+	check(int(s.data.contracts[str(id)].end)==old_end and s.data.contracts[str(id)].has("extension"),"Extension preserves current terms")
+	s.data.cash=10000000
+	for i in range(8):
+		check(s.offer(i,1,350000,5).begins_with("Accepted"),"Fill stable")
+	check(s.signed_ids().size()==10,"Stable reaches cap")
+	check(s.offer(8,1,350000,5)=="Stable is full (10 players).","Eleventh player blocked")
+	s.data.cash=10000000
+	var before=int(s.data.cash)
+	var cost=s.release_cost(0)
+	check(s.release_player(0)=="Player released. Stable place available.","Release frees stable place")
+	check(s.signed_ids().size()==9 and int(s.data.cash)==before-cost,"Release charges buyout")
+	check(s.player(0).pro,"Released player remains on tour")
+	var code=s.export_save(1)
+	check(not code.is_empty(),"Portable save exported")
+	check(s.import_save(1,code)!="Career imported successfully.","Import cannot overwrite")
+	check(s.import_save(2,code)=="Career imported successfully.","Portable save imports into empty slot")
+	check(s.signed_ids().size()==9 and s.data.turn==53,"Imported state preserved")
 	if failures==0: print("Promoter checks passed")
 	quit(0 if failures==0 else 1)
