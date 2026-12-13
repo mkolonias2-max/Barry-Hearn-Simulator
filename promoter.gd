@@ -1,0 +1,444 @@
+extends Node
+
+const Roster=preload("res://real_roster.gd")
+const SKILLS=["Long Potting","Break-Building Efficiency","Cue Ball Control","Positional Recovery","Cue Action","Cue Ball Effects Strength","Rest Play / Bridging","Defense & Escape","Shot Selection","Tempo Control","Endgame (Colours)"]
+const ROUND_NAMES=["Last 128","Last 64","Last 32","Last 16","Quarter-final","Semi-final","Final"]
+const PRIZE_SHARES=[0.036,0.06,0.10,0.16,0.25,0.40,0.60,1.0]
+const CALENDAR = [
+	{"name":"Championship League (Ranking)","start":1,"duration":2,"kind":"Ranking","field":128,"entry":"open","prize":33000,"formats":[5,5,5,5,5,5,5],"major":false},
+	{"name":"Shanghai Masters","start":3,"duration":1,"kind":"Invitational","field":24,"entry":"world","prize":210000,"formats":[11,11,11,11,11,19,21],"major":false},
+	{"name":"China Open","start":4,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":250000,"formats":[9,9,9,9,9,19,19],"major":false},
+	{"name":"Wuhan Open","start":5,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":140000,"formats":[9,9,9,9,9,11,19],"major":false},
+	{"name":"British Open","start":6,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":100000,"formats":[7,7,7,7,9,11,19],"major":false},
+	{"name":"English Open","start":7,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":100000,"formats":[7,7,7,7,9,11,17],"major":false},
+	{"name":"Shenzhen Open","start":8,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":177000,"formats":[9,9,9,9,9,11,19],"major":false},
+	{"name":"Northern Ireland Open","start":9,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":100000,"formats":[7,7,7,7,9,11,17],"major":false},
+	{"name":"International Championship","start":10,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":175000,"formats":[11,11,11,11,11,17,19],"major":false},
+	{"name":"Champion of Champions","start":11,"duration":1,"kind":"Invitational","field":16,"entry":"champions","prize":150000,"formats":[7,7,7,7,11,11,19],"major":false},
+	{"name":"UK Championship","start":12,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":312500,"formats":[11,11,11,11,11,11,19],"major":true},
+	{"name":"Shoot Out","start":13,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":50000,"formats":[1,1,1,1,1,1,1],"major":false},
+	{"name":"Scottish Open","start":14,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":100000,"formats":[7,7,7,7,9,11,17],"major":false},
+	{"name":"Championship League (Invitational)","start":15,"duration":1,"kind":"Invitational","field":25,"entry":"world","prize":33000,"formats":[5,5,5,5,5,5,5],"major":false},
+	{"name":"Masters","start":16,"duration":1,"kind":"Invitational","field":16,"entry":"world","prize":350000,"formats":[11,11,11,11,11,11,19],"major":true},
+	{"name":"German Masters","start":17,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":100000,"formats":[9,9,9,9,9,11,19],"major":false},
+	{"name":"Welsh Open","start":18,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":100000,"formats":[7,7,7,7,9,11,17],"major":false},
+	{"name":"World Grand Prix","start":19,"duration":1,"kind":"Ranking","field":32,"entry":"season","prize":180000,"formats":[7,7,7,7,9,11,19],"major":false},
+	{"name":"Players Championship","start":20,"duration":1,"kind":"Ranking","field":16,"entry":"season","prize":150000,"formats":[11,11,11,11,11,11,19],"major":false},
+	{"name":"World Open","start":21,"duration":1,"kind":"Ranking","field":128,"entry":"open","prize":175000,"formats":[9,9,9,9,9,11,19],"major":false},
+	{"name":"Tour Championship","start":22,"duration":1,"kind":"Ranking","field":12,"entry":"season","prize":150000,"formats":[19,19,19,19,19,19,19],"major":false},
+	{"name":"World Championship","start":23,"duration":3,"kind":"Ranking","field":128,"entry":"open","prize":625000,"formats":[19,19,19,19,25,33,35],"major":true},
+	{"name":"World Seniors Championship","start":26,"duration":1,"kind":"Seniors","field":24,"entry":"seniors","prize":50000,"formats":[7,7,7,7,7,9,9],"major":false}]
+var data: Dictionary={}
+var rng=RandomNumberGenerator.new()
+var slot=1
+var menu_seen=false
+var match_requested=false
+
+func _ready():
+	rng.randomize()
+
+func path(n:int)->String:
+	return "user://hearn_%d.json" % n
+
+func read_slot(n:int)->Dictionary:
+	for file_name in [path(n),path(n)+".bak"]:
+		if not FileAccess.file_exists(file_name): continue
+		var f=FileAccess.open(file_name,FileAccess.READ)
+		if f==null: continue
+		var parsed=JSON.parse_string(f.get_as_text())
+		if parsed is Dictionary and parsed.has("players") and parsed.has("turn"): return parsed
+	return {}
+
+func load_slot(n:int):
+	slot=n
+	data=read_slot(n)
+	menu_seen=true
+	match_requested=false
+	if not data.is_empty(): rng.state=int(str(data.rng_state))
+
+func save_career():
+	if data.is_empty(): return
+	data.rng_state=str(rng.state)
+	var p=path(slot)
+	var f=FileAccess.open(p+".tmp",FileAccess.WRITE)
+	if f==null: return
+	f.store_string(JSON.stringify(data))
+	f.close()
+	var a=ProjectSettings.globalize_path(p)
+	if FileAccess.file_exists(p):
+		if FileAccess.file_exists(p+".bak"): DirAccess.remove_absolute(a+".bak")
+		DirAccess.rename_absolute(a,a+".bak")
+	DirAccess.rename_absolute(a+".tmp",a)
+
+func new_career(name:String):
+	data={"name":name,"turn":1,"cash":1000000,"rep":20,"tv":10,"heat":0,"xp":0,"players":[],"ledger":[],"contracts":{},"prospects":[],"signings":0,"extra_slot":false,"training":{},"action":{},"event":{},"fixture":{},"match_snapshot":{},"news":[],"history":[],"transactions":[],"champions":[],"season_winners":[]}
+	for i in range(Roster.NAMES.size()):
+		var skill:Array=[]
+		var level=clampf(92.0-i*0.25,59.0,94.0)
+		for k in range(11): skill.append(clampi(roundi(rng.randfn(level,5.5)),35,99))
+		var n:String=Roster.NAMES[i]
+		if Roster.PROFILES.has(n): skill=Roster.PROFILES[n].duplicate()
+		data.players.append({"id":i,"name":n,"age":Roster.AGES[i],"skills":skill,"focus":rng.randf_range(0.65,1.25),"volatility":rng.randf_range(0.7,1.6),"pro":true})
+		var points=roundi(650000.0*pow(1.0-float(i)/128.0,2.2))+500
+		for j in range(8): data.ledger.append({"id":i,"points":int(points/8),"turn":-rng.randi_range(0,51)})
+	intake()
+	prepare_event()
+	note("Welcome to the tour. Your first academy intake is ready.")
+	save_career()
+
+func year()->int:
+	return int((int(data.turn)-1)/26)+1
+
+func fortnight()->int:
+	return (int(data.turn)-1)%26+1
+
+func player(id:int)->Dictionary:
+	return data.players[id]
+
+func money(value:int)->String:
+	var s=str(absi(value))
+	var result=""
+	for i in range(s.length()):
+		if i>0 and (s.length()-i)%3==0: result+=","
+		result+=s[i]
+	return ("-£" if value<0 else "£")+result
+
+func note(message:String):
+	data.news.push_front({"turn":int(data.turn),"text":message})
+	if data.news.size()>120: data.news.pop_back()
+
+func transaction(amount:int,reason:String):
+	data.cash=int(data.cash)+amount
+	data.transactions.push_front({"turn":int(data.turn),"amount":amount,"reason":reason})
+
+func age(id:int)->int:
+	return int(player(id).age)+year()-int(player(id).get("intake_year",1))
+
+func intake():
+	data.prospects=[]
+	data.signings=0
+	data.extra_slot=false
+	var first=["Ethan","Luca","Oliver","Rhys","Leo","Noah","Sam","Dylan","Alex","Finlay","Hugo","Kai"]
+	var last=["Pike","Mercer","Voss","Bennett","Keane","Rowe","Hart","Maddox","Vale","Cole","Nolan","West"]
+	for k in range(rng.randi_range(4,6)):
+		var id=data.players.size()
+		var skill:Array=[]
+		var potential:Array=[]
+		var base=rng.randi_range(43,70)
+		for i in range(11):
+			var rating=clampi(base+rng.randi_range(-12,12),25,82)
+			skill.append(rating)
+			potential.append(clampi(rating+rng.randi_range(12,39),rating,100))
+		var name=first[rng.randi_range(0,first.size()-1)]+" "+last[rng.randi_range(0,last.size()-1)]
+		data.players.append({"id":id,"name":name,"age":rng.randi_range(16,19),"intake_year":year(),"skills":skill,"potential":potential,"focus":rng.randf_range(0.65,1.3),"volatility":rng.randf_range(0.7,1.7),"pro":false})
+		data.prospects.append(id)
+	note("Annual intake: %d young prospects available." % data.prospects.size())
+
+func average(id:int)->float:
+	var sum=0.0
+	for v in player(id).skills: sum+=float(v)
+	return sum/11.0
+
+func ranking(one_year:bool=false)->Array:
+	var totals:Dictionary={}
+	for l in data.ledger:
+		if int(data.turn)-int(l.turn)<52 and (not one_year or int(l.turn)>=(year()-1)*26+1):
+			var id=int(l.id)
+			totals[id]=int(totals.get(id,0))+int(l.points)
+	var list:Array=[]
+	for p in data.players:
+		if p.pro: list.append({"id":int(p.id),"points":int(totals.get(int(p.id),0))})
+	list.sort_custom(func(a,b): return a.points>b.points if a.points!=b.points else a.id<b.id)
+	return list
+
+func rank_of(id:int)->int:
+	var pos=1
+	for r in ranking():
+		if r.id==id: return pos
+		pos+=1
+	return 0
+
+func signed_ids()->Array:
+	var ids:Array=[]
+	for k in data.contracts.keys(): ids.append(int(k))
+	return ids
+
+func sign_limit()->int:
+	return 2 if data.extra_slot else 1
+
+func unlock_slot()->bool:
+	if data.extra_slot or int(data.xp)<20: return false
+	data.xp=int(data.xp)-20
+	data.extra_slot=true
+	note("Development milestone: second intake signing unlocked.")
+	save_career()
+	return true
+
+func offer(id:int,years:int,annual:int,commission:int)->String:
+	var p=player(id)
+	if data.contracts.has(str(id)): return "Already represented."
+	var youth=not bool(p.pro)
+	if youth and (not data.prospects.has(id) or int(data.signings)>=sign_limit()): return "No intake signing available."
+	var minimum=roundi(average(id)*180.0) if youth else roundi(average(id)*average(id)*12.0)
+	var burden=float(minimum)*(1.0+maxi(0,years-3)*0.065+maxi(0,commission-12)*0.022)
+	if annual<burden: return "Offer rejected. Increase the annual guarantee or reduce the commission/term."
+	var bonus=annual/4
+	if int(data.cash)<bonus: return "Insufficient cash for the signing payment."
+	transaction(-int(bonus),"Signing payment: "+p.name)
+	data.contracts[str(id)]={"annual":annual,"commission":commission,"start":int(data.turn),"end":int(data.turn)+years*26}
+	p.pro=true
+	if youth: data.signings=int(data.signings)+1
+	note(p.name+" signs a %d-year representation deal." % years)
+	save_career()
+	return "Accepted. Contract signed."
+
+func renew(id:int,years:int,annual:int,commission:int)->String:
+	if not data.contracts.has(str(id)): return "No active contract."
+	var minimum=roundi(average(id)*average(id)*9.0)
+	if annual<minimum*(1.0+maxi(0,years-3)*0.05+maxi(0,commission-12)*0.02): return "Renewal rejected. The player wants a stronger package."
+	data.contracts[str(id)]={"annual":annual,"commission":commission,"start":int(data.turn),"end":int(data.turn)+years*26}
+	note(player(id).name+" agrees a renewal.")
+	save_career()
+	return "Renewal accepted."
+
+func set_training(id:int,skill:int)->String:
+	if not data.contracts.has(str(id)): return "Player not represented."
+	var key=str(id)
+	if data.training.has(key): return "Already in a four-turn block."
+	if data.training.size()>=3: return "All three training places are occupied."
+	if int(data.cash)<6000: return "Training costs £6,000."
+	transaction(-6000,"Four-turn coaching block")
+	data.training[key]={"skill":skill,"end":int(data.turn)+3}
+	note(player(id).name+" starts "+SKILLS[skill]+" training.")
+	save_career()
+	return "Block scheduled."
+
+func finish_training():
+	for key in data.training.keys():
+		var t:Dictionary=data.training[key]
+		if int(data.turn)<int(t.end): continue
+		var p=player(int(key))
+		var i=int(t.skill)
+		var old=int(p.skills[i])
+		var cap=int(p.get("potential", [100,100,100,100,100,100,100,100,100,100,100])[i])
+		var chance=clampf((0.93-old*0.0065)*float(p.focus),0.08,0.9)
+		var gain=rng.randi_range(1,3) if rng.randf()<chance else 0
+		p.skills[i]=mini(cap,old+gain)
+		note("%s: %s %d → %d (%s)" % [p.name,SKILLS[i],old,p.skills[i],"improved" if p.skills[i]>old else "no improvement"])
+		data.training.erase(key)
+
+func action_options()->Array:
+	return [{"name":"Promoted night","cost":25000,"description":"Small live event • ticket revenue and reputation"},{"name":"Televised showcase","cost":80000,"description":"Higher risk • television leverage and visibility"},{"name":"TV negotiations","cost":10000,"description":"Pitch a broadcast package based on your leverage"},{"name":"Sponsorship pitch","cost":5000,"description":"Secure commercial backing if reputation is strong"},{"name":"Academy investment","cost":30000,"description":"Develop reputation and scouting experience"},{"name":"Rest / administration","cost":0,"description":"Reduce heat and protect the balance sheet"}]
+
+func choose_action(index:int)->bool:
+	if not data.action.is_empty(): return false
+	var a:Dictionary=action_options()[index]
+	if int(data.cash)<int(a.cost): return false
+	data.action=a.duplicate()
+	data.action.index=index
+	save_career()
+	return true
+
+func resolve_action():
+	if data.action.is_empty(): return
+	var a:Dictionary=data.action
+	transaction(-int(a.cost),a.name)
+	var revenue=0
+	match int(a.index):
+		0:
+			revenue=roundi(rng.randf_range(0.6,1.4)*(18000+int(data.rep)*750))
+			data.rep+=rng.randi_range(1,3)
+			data.heat+=1
+		1:
+			revenue=roundi(rng.randf_range(0.45,1.35)*(38000+int(data.rep)*1300+int(data.tv)*900))
+			data.rep+=3
+			data.tv+=rng.randi_range(2,5)
+			data.heat+=4
+		2:
+			if rng.randf()<clampf(0.20+float(data.tv)*0.012,0.2,0.9):
+				revenue=50000+int(data.tv)*4500
+				data.tv+=4
+			else: data.tv+=1
+		3:
+			if rng.randf()<clampf(0.22+float(data.rep)*0.011,0.2,0.9): revenue=35000+int(data.rep)*3000
+		4: data.rep+=2
+		5: data.heat=maxi(0,int(data.heat)-4)
+	if revenue>0: transaction(revenue,a.name+" revenue")
+	data.xp=int(data.xp)+(4 if int(a.index)==4 else 1)
+	data.rep=clampi(int(data.rep),0,100)
+	data.tv=clampi(int(data.tv),0,100)
+	data.heat=clampi(int(data.heat),0,100)
+	note("%s — %s net." % [a.name,money(revenue-int(a.cost))])
+	data.action={}
+
+func calendar_at(turn:int)->Dictionary:
+	var t=(turn-1)%26+1
+	for item in CALENDAR:
+		if t>=item.start and t<item.start+item.duration:
+			var e=item.duplicate(true)
+			e.absolute_start=turn-t+int(item.start)
+			return e
+	return {}
+
+func round_start(e:Dictionary,r:int)->int:
+	var offset=0
+	if int(e.duration)==2: offset=[0,0,1,1,1,1,1][r]
+	if int(e.duration)==3: offset=[0,0,1,1,2,2,2][r]
+	return int(e.absolute_start)+offset
+
+func prepare_event():
+	if not data.event.is_empty(): return
+	var e=calendar_at(int(data.turn))
+	if e.is_empty() or int(e.absolute_start)!=int(data.turn): return
+	var ids:Array=[]
+	var limit=int(e.field)
+	if e.entry=="champions":
+		for item in data.champions:
+			if int(data.turn)-int(item.turn)<26 and not ids.has(int(item.id)) and ids.size()<limit: ids.append(int(item.id))
+	if e.entry=="open":
+		for id in signed_ids():
+			if ids.size()<limit: ids.append(id)
+	for r in ranking(e.entry=="season"):
+		if e.entry=="seniors" and age(r.id)<40: continue
+		if not ids.has(r.id) and ids.size()<limit: ids.append(r.id)
+	var count=2
+	while count<ids.size(): count*=2
+	var byes=count-ids.size()
+	var draw:Array=[]
+	for i in range(mini(byes,ids.size())):
+		draw.append(ids[i])
+		draw.append(-1)
+	var rest=ids.slice(mini(byes,ids.size()))
+	for i in range(rest.size()-1,0,-1):
+		var j=rng.randi_range(0,i)
+		var temp=rest[i]
+		rest[i]=rest[j]
+		rest[j]=temp
+	draw.append_array(rest)
+	while draw.size()<count: draw.append(-1)
+	var r=6
+	while count>2:
+		count=int(count/2)
+		r-=1
+	data.event={"info":e,"draw":draw,"round":r,"played":{},"forms":{}}
+	for id in ids:
+		var p=player(id)
+		data.event.forms[str(id)]=rng.randfn(0.0,5.0*float(p.volatility))+(float(p.focus)-1.0)*5.0
+		if rng.randf()<0.025: data.event.forms[str(id)]+=rng.randf_range(12.0,24.0)
+		if rng.randf()<0.025: data.event.forms[str(id)]-=rng.randf_range(12.0,24.0)
+
+func can_play()->bool:
+	return not data.get("fixture",{}).is_empty()
+
+func fixtures()->Array:
+	var result:Array=[]
+	if data.event.is_empty(): return result
+	var e:Dictionary=data.event
+	if round_start(e.info,int(e.round))>int(data.turn): return result
+	for i in range(0,e.draw.size(),2):
+		var a=int(e.draw[i])
+		var b=int(e.draw[i+1])
+		if a<0 or b<0: continue
+		var key=str(i)
+		result.append({"a":a,"b":b,"key":key,"result":e.played.get(key,{})})
+	return result
+
+func open_match(f:Dictionary)->bool:
+	if not f.result.is_empty(): return false
+	if not data.fixture.is_empty() and str(data.fixture.key)!=str(f.key): return false
+	data.fixture={"a":f.a,"b":f.b,"key":f.key}
+	match_requested=true
+	save_career()
+	return true
+
+func opponent_id()->int:
+	return int(data.fixture.b)
+
+func best_of()->int:
+	return int(data.event.info.formats[int(data.event.round)])
+
+func match_skills(id:int)->Array:
+	var result:Array=[]
+	var form=float(data.event.forms.get(str(id),0))
+	for value in player(id).skills: result.append(clampf(float(value)+form,1,100)/5.0)
+	return result
+
+func complete_match(won:bool,a_frames:int,b_frames:int,high_break:int):
+	if data.fixture.is_empty(): return
+	var f:Dictionary=data.fixture
+	data.event.played[str(f.key)]={"a":int(f.a),"b":int(f.b),"winner":int(f.a) if won else int(f.b),"af":a_frames,"bf":b_frames}
+	data.fixture={}
+	data.match_snapshot={}
+	match_requested=false
+	save_career()
+
+func fast_match(a:int,b:int)->Dictionary:
+	var target=int((best_of()+1)/2)
+	var e:Dictionary=data.event
+	var diff=average(a)-average(b)+float(e.forms.get(str(a),0))-float(e.forms.get(str(b),0))
+	var chance=clampf(0.5+diff*0.012,0.14,0.86)
+	var af=0
+	var bf=0
+	while af<target and bf<target:
+		if rng.randf()<chance: af+=1
+		else: bf+=1
+	return {"a":a,"b":b,"winner":a if af>bf else b,"af":af,"bf":bf}
+
+func prize(id:int,r:int,e:Dictionary):
+	if id<0: return
+	var amount=roundi(float(e.prize)*PRIZE_SHARES[r])
+	if e.kind=="Ranking": data.ledger.append({"id":id,"points":amount,"turn":int(e.absolute_start)})
+	if data.contracts.has(str(id)):
+		var cut=roundi(amount*int(data.contracts[str(id)].commission)/100.0)
+		transaction(cut,player(id).name+" — "+e.name)
+		if r>=4: data.rep=mini(100,int(data.rep)+1)
+	if r==7:
+		data.season_winners.push_front({"turn":int(data.turn),"event":e.name,"id":id,"prize":amount})
+		if e.kind!="Seniors": data.champions.append({"id":id,"turn":int(data.turn)})
+		note(player(id).name+" wins the "+e.name+".")
+
+func resolve_round():
+	var e:Dictionary=data.event
+	var r=int(e.round)
+	var next:Array=[]
+	for i in range(0,e.draw.size(),2):
+		var a=int(e.draw[i])
+		var b=int(e.draw[i+1])
+		if a<0 or b<0:
+			next.append(maxi(a,b))
+			continue
+		var result:Dictionary=e.played.get(str(i),{})
+		if result.is_empty(): result=fast_match(a,b)
+		var winner=int(result.winner)
+		var loser=b if winner==a else a
+		prize(loser,r,e.info)
+		next.append(winner)
+		data.history.push_front({"turn":int(data.turn),"event":e.info.name,"round":ROUND_NAMES[r],"a":a,"b":b,"af":result.af,"bf":result.bf})
+		if data.contracts.has(str(a)) or data.contracts.has(str(b)):
+			note("%s %d–%d %s | %s" % [player(a).name,result.af,result.bf,player(b).name,ROUND_NAMES[r]])
+	if next.size()==1:
+		prize(int(next[0]),7,e.info)
+		data.event={}
+	else:
+		e.draw=next
+		e.round=r+1
+		e.played={}
+
+func advance()->bool:
+	if not data.fixture.is_empty(): return false
+	resolve_action()
+	while not data.event.is_empty() and round_start(data.event.info,int(data.event.round))<=int(data.turn): resolve_round()
+	finish_training()
+	for key in data.contracts.keys():
+		var c:Dictionary=data.contracts[key]
+		transaction(-roundi(int(c.annual)/26.0),player(int(key)).name+" guarantee")
+		if int(data.turn)+1>=int(c.end):
+			note(player(int(key)).name+" contract expired.")
+			data.contracts.erase(key)
+			data.training.erase(key)
+	transaction(-4000,"Office and operating costs")
+	data.turn=int(data.turn)+1
+	if fortnight()==1: intake()
+	prepare_event()
+	save_career()
+	return true
