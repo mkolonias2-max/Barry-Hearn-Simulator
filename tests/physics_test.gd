@@ -145,8 +145,8 @@ func _initialize():
 	var pack=Sim.new()
 	pack.add_ball(0,Vector2(0,-0.30))
 	pack.add_ball(7,Vector2(0,0.40))
-	pack.add_ball(1,Vector2(0,-0.56))
-	pack.add_ball(1,Vector2(0.0526,-0.56))
+	pack.add_ball(1,Vector2(0.036,-0.56))
+	pack.add_ball(1,Vector2(0.0886,-0.56))
 	var tight=pack.packed_reds()
 	check(tight.size()==2,"Tight pair identified")
 	var colours:Array[int]=[1]
@@ -159,7 +159,7 @@ func _initialize():
 	check(route_found,"Screw off black detects pack contact")
 	var preview_found=false
 	for c in routes:
-		for pace in [2.4,2.8,3.2,3.6]:
+		for pace in [1.9,2.1,2.4,2.8,3.2,3.6]:
 			var option=c.duplicate()
 			option["speed"]=pace
 			option["spin"]=-1.0
