@@ -579,7 +579,7 @@ func transfer_dialog(n:int,importing:bool):
 	add_child(dialog)
 	var v=column(dialog)
 	v.custom_minimum_size=Vector2(760,420)
-	muted(v,"Paste a previously exported save code." if importing else "Copy this complete save code to a notes app or text file. It contains your full career and match checkpoint.")
+	muted(v,"Paste a previously exported save code." if importing else "Copy this compressed save code to a notes app or text file. It contains your full career and match checkpoint.")
 	var editor=TextEdit.new()
 	editor.custom_minimum_size=Vector2(730,300)
 	editor.size_flags_vertical=Control.SIZE_EXPAND_FILL
@@ -599,6 +599,23 @@ func transfer_dialog(n:int,importing:bool):
 		editor.text=Promoter.export_save(n)
 		editor.editable=false
 		button(v,"Copy complete save code",func(): DisplayServer.clipboard_set(editor.text))
+		if not OS.has_feature("mobile"):
+			button(v,"Export save file…",func(): export_file(n,editor.text))
 	dialog.confirmed.connect(dialog.queue_free)
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.popup_centered(Vector2i(800,510))
+
+func export_file(n:int,code:String):
+	var picker=FileDialog.new()
+	picker.access=FileDialog.ACCESS_FILESYSTEM
+	picker.file_mode=FileDialog.FILE_MODE_SAVE_FILE
+	picker.filters=PackedStringArray(["*.bhs ; Barry Hearn career"])
+	picker.current_file="career_%d.bhs" % n
+	picker.file_selected.connect(func(path):
+		var f=FileAccess.open(path,FileAccess.WRITE)
+		if f!=null: f.store_string(code)
+		picker.queue_free()
+	)
+	picker.canceled.connect(picker.queue_free)
+	add_child(picker)
+	picker.popup_centered(Vector2i(850,500))

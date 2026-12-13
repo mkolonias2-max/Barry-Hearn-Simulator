@@ -726,7 +726,8 @@ func advance()->bool:
 func export_save(n:int)->String:
 	var saved:Dictionary=data if n==slot and not data.is_empty() else read_slot(n)
 	if saved.is_empty(): return ""
-	return JSON.stringify({"format":"BHS-save","version":1,"career":saved})
+	var json=JSON.stringify({"format":"BHS-save","version":1,"career":saved})
+	return "BHS1:"+Marshalls.raw_to_base64(json.to_utf8_buffer().compress(FileAccess.COMPRESSION_GZIP))
 
 func valid_save(d:Dictionary)->bool:
 	for k in ["name","turn","cash","rep","tv","heat","players","contracts","training","prospects","signings","event","fixture","match_snapshot","ledger","history","transactions","champions","season_winners","news","rng_state","xp","action"]:
@@ -749,7 +750,14 @@ func valid_save(d:Dictionary)->bool:
 func import_save(n:int,code:String)->String:
 	if n<1 or n>3: return "Invalid save slot."
 	if not read_slot(n).is_empty(): return "Import into an empty slot to protect your existing career."
-	var wrapper=JSON.parse_string(code)
+	var plain=code.strip_edges()
+	if plain.begins_with("BHS1:"):
+		var compressed=Marshalls.base64_to_raw(plain.substr(5))
+		if compressed.is_empty(): return "Invalid compressed save code."
+		var decoded=compressed.decompress_dynamic(64*1024*1024,FileAccess.COMPRESSION_GZIP)
+		if decoded.is_empty(): return "Cannot decompress save code."
+		plain=decoded.get_string_from_utf8()
+	var wrapper=JSON.parse_string(plain)
 	if not wrapper is Dictionary or wrapper.get("format","")!="BHS-save" or int(wrapper.get("version",0))!=1: return "Invalid Barry Hearn save."
 	if not wrapper.get("career",null) is Dictionary or not valid_save(wrapper.career): return "Save data is incomplete or invalid."
 	slot=n
