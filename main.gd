@@ -1,7 +1,7 @@
 extends Node3D
 
 const Sim = preload("res://table_sim.gd")
-const ENGINE_REVISION = "14"
+const ENGINE_REVISION = "15"
 const Referee=preload("res://referee.gd")
 const Arena=preload("res://arena.gd")
 const NAMES = ["Break Builder","Grinder","Long-Pot Ambusher","Technician","Escape Artist","Young Chaos Prodigy"]
@@ -318,6 +318,7 @@ func next_shot():
 	force_safety = false
 	nominated = sim.balls[plan.i].value
 	var description = "attempts the %s" % BALL_NAMES[nominated] if plan.pot else ("tries to lay a snooker on the %s" % BALL_NAMES[nominated] if seek_snooker else "plays safe / escape on %s" % BALL_NAMES[nominated])
+	if bool(plan.get("develops_pack",false)): description+=" and tries to develop the reds"
 	say("%s %s." % [who(active),description])
 	arena.show_stroke(sim.balls[0].p,plan.dir,speed)
 	sim.strike(plan.dir,plan.speed,plan.spin)

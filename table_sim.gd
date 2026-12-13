@@ -418,7 +418,72 @@ func verified_snooker_safety(candidates:Array,legal:Array[int],targets:Array[int
 # Run the actual physics for a small, ranked shortlist of nominal scoring shots.
 # Planning sees no random execution error: the selected shot is struck only once
 # with the player's skill-dependent error. No rerolls or artificial points.
-func preview_attack(c:Dictionary,phase:int,skills:Array)->Dictionary:
+# Identify clustered reds, rather than disturbing balls that are already open.
+func packed_reds()->Array[int]:
+	var result:Array[int]=[]
+	var reds_on=legal_for_phase(1)
+	for i in reds_on:
+		for j in reds_on:
+			if i!=j and Vector2(balls[i].p).distance_to(balls[j].p)<R*2.7:
+				result.append(i)
+				break
+	return result
+
+func open_red_count()->int:
+	var count=0
+	for i in legal_for_phase(1):
+		var p:Vector2=balls[i].p
+		for hole in pockets:
+			if clear_path_ex(p,hole,0,i,-1):
+				count+=1
+				break
+	return count
+
+func available_red_count(cue:Vector2,skills:Array)->int:
+	var ids:Dictionary={}
+	for c in pot_candidates(cue,legal_for_phase(1)):
+		if pot_probability(c,skills,cue)>=0.46: ids[int(c.i)]=true
+	return ids.size()
+
+# Predict the cue ball's post-impact path, including cushion rebounds.
+# Only the subsequent full physics preview decides whether a split works.
+func split_route(c:Dictionary,speed:float,effect:float,packed:Array[int])->float:
+	var n:Vector2=c.out
+	var aim:Vector2=c.aim
+	var impact=sqrt(maxf(0.0,speed*speed-2.0*DRAG*float(c.distance)))
+	var v=(aim-n*float(c.cut)*0.97+n*float(c.cut)*effect*SPIN_TRANSFER)*impact
+	var p:Vector2=c.ghost
+	for k in range(3):
+		var magnitude=v.length()
+		if magnitude<0.08: break
+		var dir=v/magnitude
+		var travel=magnitude*magnitude/(2.0*DRAG)
+		var tx=INF
+		var ty=INF
+		if absf(dir.x)>0.0001: tx=(signf(dir.x)*(L-R)-p.x)/dir.x
+		if absf(dir.y)>0.0001: ty=(signf(dir.y)*(W-R)-p.y)/dir.y
+		var segment=minf(travel,minf(tx,ty))
+		if segment<=0.00001: break
+		var first=INF
+		for id in packed:
+			var offset=Vector2(balls[id].p)-p
+			var along=offset.dot(dir)
+			var lateral=(offset-dir*along).length()
+			if along>0.0 and along<segment+R*2.0 and lateral<R*2.0:
+				var entry=maxf(0.0,along-sqrt(maxf(0.0,4.0*R*R-lateral*lateral)))
+				first=minf(first,entry)
+		if first<=segment:
+			var collision_speed=sqrt(maxf(0.0,magnitude*magnitude-2.0*DRAG*first))
+			return clampf(collision_speed/1.1,0.0,1.4)
+		if segment>=travel-0.00001: break
+		p+=dir*segment
+		v=dir*sqrt(maxf(0.0,magnitude*magnitude-2.0*DRAG*segment))
+		if tx<=ty: v.x*=-0.78
+		else: v.y*=-0.78
+		p=p.clamp(Vector2(-L+R+0.0001,-W+R+0.0001),Vector2(L-R-0.0001,W-R-0.0001))
+	return 0.0
+
+func preview_attack(c:Dictionary,phase:int,skills:Array,packed:Array[int]=[],open_before:int=0)->Dictionary:
 	var trial=get_script().new()
 	trial.balls=balls.duplicate(true)
 	trial.strike(c.aim,float(c.speed),float(c.spin))
@@ -437,12 +502,26 @@ func preview_attack(c:Dictionary,phase:int,skills:Array)->Dictionary:
 	# Penalise cue ball on a cushion: bridge and cueing options become restricted.
 	var white:Vector2=trial.balls[0].p
 	if abs(white.x)>L-0.085 or abs(white.y)>W-0.085: q*=0.83
-	return {"ok":true,"position":q}
+	var opened=0
+	var moved=0
+	var available=0
+	if not packed.is_empty() and phase==0:
+		opened=trial.open_red_count()-open_before
+		for id in packed:
+			if trial.balls[id].live and Vector2(trial.balls[id].p).distance_to(balls[id].p)>R*1.6: moved+=1
+		available=trial.available_red_count(white,skills)
+	return {"ok":true,"position":q,"opened":opened,"moved":moved,"available":available}
 
 func select_attack(legal:Array[int],skills:Array,phase:int,in_break:bool)->Dictionary:
 	var cue:Vector2=balls[0].p
 	var candidates=pot_candidates(cue,legal)
 	var options:Array=[]
+	var split_options:Array=[]
+	var packed:Array[int]=packed_reds() if phase==0 else []
+	var open_before=open_red_count() if not packed.is_empty() else 0
+	var need=clampf((6.0-float(open_before))/5.0,0.0,1.0) if packed.size()>=2 else 0.0
+	# A nearly intact pack merits development even if some outside reds have pocket routes.
+	if packed.size()>=6: need=maxf(need,0.45)
 	var positional=0.75+float(skills[1]+skills[2])/40.0
 	for c in candidates:
 		var chance=pot_probability(c,skills,cue)
@@ -451,7 +530,8 @@ func select_attack(legal:Array[int],skills:Array,phase:int,in_break:bool)->Dicti
 		var minimum=sqrt(2.0*DRAG*(float(c.distance)+(float(c.path)+0.045)/maxf(0.06,pow(float(c.cut)*0.97,2)))+0.07)
 		if minimum>4.5: continue
 		var max_spin=float(skills[5])/20.0
-		for factor in [1.0,1.16,1.38,1.65]:
+		var factors=[1.0,1.16,1.38,1.65,1.95,2.25,2.65] if need>0.0 else [1.0,1.16,1.38,1.65]
+		for factor in factors:
 			var speed=minf(4.5,minimum*factor)
 			for effect in [-max_spin,-max_spin*0.5,0.0,max_spin*0.5,max_spin]:
 				var position=predicted_position(c,speed,effect,phase,skills)
@@ -463,6 +543,12 @@ func select_attack(legal:Array[int],skills:Array,phase:int,in_break:bool)->Dicti
 				option["chance"]=chance
 				option["rating"]=rating
 				options.append(option)
+				if need>0.0:
+					var contact=split_route(c,speed,effect,packed)
+					if contact>0.12:
+						var split=option.duplicate()
+						split["split_rating"]=chance*(1.0+contact*need*1.6)+maxf(0.0,position)*0.4
+						split_options.append(split)
 	options.sort_custom(func(a,b): return float(a.rating)>float(b.rating))
 	# Keep variety: don't let twenty variants of one pot crowd out every other ball.
 	var shortlist:Array=[]
@@ -473,10 +559,27 @@ func select_attack(legal:Array[int],skills:Array,phase:int,in_break:bool)->Dicti
 		shortlist.append(option)
 		counts[key]=int(counts.get(key,0))+1
 		if shortlist.size()>=10: break
+	# Reserve a separate shortlist so ordinary pots cannot crowd out split shots.
+	split_options.sort_custom(func(a,b): return float(a.split_rating)>float(b.split_rating))
+	var split_counts:Dictionary={}
+	var added=0
+	for option in split_options:
+		var key=str(option.i)
+		if int(split_counts.get(key,0))>=4: continue
+		var duplicate=false
+		for existing in shortlist:
+			if int(existing.i)==int(option.i) and Vector2(existing.aim).is_equal_approx(Vector2(option.aim)) and is_equal_approx(float(existing.speed),float(option.speed)) and is_equal_approx(float(existing.spin),float(option.spin)):
+				duplicate=true
+				break
+		if duplicate: continue
+		shortlist.append(option)
+		split_counts[key]=int(split_counts.get(key,0))+1
+		added+=1
+		if added>=10: break
 	var best:Dictionary={}
 	var quality=-INF
 	for c in shortlist:
-		var result=preview_attack(c,phase,skills)
+		var result=preview_attack(c,phase,skills,packed,open_before)
 		if not result.ok: continue
 		var chance=float(c.chance)
 		var points=int(balls[int(c.i)].value)
@@ -484,12 +587,20 @@ func select_attack(legal:Array[int],skills:Array,phase:int,in_break:bool)->Dicti
 		var score=chance*(1.65+position*(positional+0.85)+points*0.075)
 		# Mid-break a route to the next ball is especially important.
 		if in_break: score+=position*0.25
+		if need>0.0:
+			var insurance=float(result.available)
+			var development=maxf(0.0,float(result.opened))*0.30+minf(4.0,float(result.moved))*0.08
+			var retain=clampf(position/0.55,0.0,1.0) if insurance>0 else 0.0
+			score+=chance*need*retain*development*(0.6+float(skills[1])/20.0)
+			score+=minf(3.0,insurance)*0.10*need
+			if insurance==0: score-=0.5*need
 		if score>quality:
 			quality=score
 			best=c.duplicate()
 			best["position"]=position
 			best["utility"]=score
-		if chance>0.88 and position>0.88: break
+			best["develops_pack"]=int(result.moved)>0 and int(result.available)>0
+		if need==0.0 and chance>0.88 and position>0.88: break
 	return best
 
 func plan(legal:Array[int],skills:Array,safety_only:bool=false,must_attack:bool=false,seek_snooker:bool=false,reply_legal:Array[int]=[],phase:int=-1,in_break:bool=false)->Dictionary:
@@ -517,7 +628,7 @@ func plan(legal:Array[int],skills:Array,safety_only:bool=false,must_attack:bool=
 		if not routine and rng.randf()>float(best.chance):
 			angle+=(1.0 if rng.randf()<0.5 else -1.0)*(0.003+0.005*rng.randf())/maxf(0.15,distance)
 		var spin_error=(20.0-float(skills[2]+skills[3])*0.5)*0.009
-		return {"i":best.i,"dir":Vector2(best.aim).rotated(angle),"speed":best.speed*clampf(1.0+rng.randfn(0,0.003+(20.0-float(skills[2]))*0.0007),0.94,1.06),"spin":clampf(best.spin+rng.randfn(0,spin_error),-1.0,1.0),"pot":true}
+		return {"i":best.i,"dir":Vector2(best.aim).rotated(angle),"speed":best.speed*clampf(1.0+rng.randfn(0,0.003+(20.0-float(skills[2]))*0.0007),0.94,1.06),"spin":clampf(best.spin+rng.randfn(0,spin_error),-1.0,1.0),"pot":true,"develops_pack":bool(best.get("develops_pack",false))}
 	if not safety.is_empty():
 		if not seek_snooker: safety.dir=Vector2(safety.dir).rotated(rng.randfn(0,0.00014*(21-float(skills[7]))))
 		return safety

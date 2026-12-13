@@ -133,7 +133,7 @@ func shell():
 	var spacer=Control.new()
 	spacer.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	sidebar.add_child(spacer)
-	muted(sidebar,"v0.1.14  /  SLOT %d" % Promoter.slot)
+	muted(sidebar,"v0.1.15  /  SLOT %d" % Promoter.slot)
 	var main=column(all)
 	grow(main)
 	header=row(main)
@@ -189,7 +189,7 @@ func show_saves():
 	for side in ["top","bottom","left","right"]: margin.add_theme_constant_override("margin_"+side,36)
 	var v=column(margin)
 	text(v,"BARRY HEARN SIMULATOR",43,MINT)
-	muted(v,"Build a stable. Develop champions. Transform the sport.  •  v0.1.14")
+	muted(v,"Build a stable. Develop champions. Transform the sport.  •  v0.1.15")
 	var cards=row(v)
 	for n in range(1,4):
 		var p=card(cards)

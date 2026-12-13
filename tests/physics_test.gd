@@ -141,5 +141,32 @@ func _initialize():
 		visit.strike(second.dir,second.speed,second.spin)
 		settle(visit)
 		check(visit.sunk.has(2) and not visit.sunk.has(0),"Consecutive colour potted legally")
+	# A direct screw route to a tight pair must be shortlisted for development.
+	var pack=Sim.new()
+	pack.add_ball(0,Vector2(0,-0.30))
+	pack.add_ball(7,Vector2(0,0.40))
+	pack.add_ball(1,Vector2(0,-0.56))
+	pack.add_ball(1,Vector2(0.0526,-0.56))
+	var tight=pack.packed_reds()
+	check(tight.size()==2,"Tight pair identified")
+	var colours:Array[int]=[1]
+	var routes=pack.pot_candidates(pack.balls[0].p,colours)
+	var route_found=false
+	for c in routes:
+		if Vector2(c.out).dot(Vector2.DOWN)>0.95:
+			route_found=pack.split_route(c,2.8,-1.0,tight)>0.12
+			if route_found: break
+	check(route_found,"Screw off black detects pack contact")
+	var preview_found=false
+	for c in routes:
+		for pace in [2.4,2.8,3.2,3.6]:
+			var option=c.duplicate()
+			option["speed"]=pace
+			option["spin"]=-1.0
+			var result=pack.preview_attack(option,0,[19,19,19,19,19,20,19,19,19,19,19],tight,pack.open_red_count())
+			if result.ok and int(result.moved)>0: preview_found=true
+	check(preview_found,"Physics preview pots black and moves packed reds")
+	pack.balls[3].p=Vector2(0.7,-0.3)
+	check(pack.packed_reds().is_empty(),"Loose reds do not need a split")
 	if failures==0: print("Physics checks passed")
 	quit(0 if failures==0 else 1)

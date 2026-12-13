@@ -171,7 +171,7 @@ func verify_resumed_match(s):
 	match_scene.update_camera()
 	check(match_scene.arena.camera.projection==Camera3D.PROJECTION_ORTHOGONAL,"Overhead camera optional")
 	check(match_scene.snooker_label.text.contains("2 SNOOKERS"),"New scoreboard active in old saved match")
-	check(s.data.match_snapshot.get("engine_revision","")=="14","Resumed checkpoint uses new engine revision")
+	check(s.data.match_snapshot.get("engine_revision","")=="15","Resumed checkpoint uses new engine revision")
 	# The actual resumed match must play a non-potting snooker attempt.
 	match_scene.next_shot()
 	check(match_scene.chasing_snookers,"Trailing striker enters snooker mode")
