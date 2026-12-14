@@ -1,7 +1,7 @@
 extends Node3D
 
 const Sim = preload("res://table_sim.gd")
-const ENGINE_REVISION = "15"
+const ENGINE_REVISION = "16"
 const Referee=preload("res://referee.gd")
 const Arena=preload("res://arena.gd")
 const NAMES = ["Break Builder","Grinder","Long-Pot Ambusher","Technician","Escape Artist","Young Chaos Prodigy"]
@@ -70,6 +70,17 @@ var instant_pending = false
 var instant_frame_pending = false
 var instant_frame_button: Button
 var skipped_frame_winner:int = -1
+var match_statistics:Array=[{},{}]
+var prior_statistics:Array=[[{},{},{}],[{},{},{}]]
+var stroke_attack:bool=false
+var stroke_escape:bool=false
+var stats_panel:PanelContainer
+var stats_heading:Label
+var stats_text:Label
+var stats_side:int=-1
+var stats_scope:int=-1
+var fast_mode:int=0 # 1 frame, 2 match
+const STAT_SCOPES=["Match","Tournament","Season","Lifetime"]
 
 func _ready():
 	if OS.has_feature("mobile"):
@@ -84,6 +95,9 @@ func _ready():
 		career_skills = [Promoter.match_skills(int(first.id)),Promoter.match_skills(int(opponent.id))]
 		previous_snapshot = Promoter.data.get("match_snapshot",{}).duplicate(true)
 		career_names = [first.name,opponent.name]
+		for side in range(2):
+			var id:int=int(first.id) if side==0 else int(opponent.id)
+			for scope in range(1,4): prior_statistics[side][scope-1]=Promoter.stats_for(id,scope)
 	make_world()
 	make_ui()
 	start_match()
@@ -167,6 +181,18 @@ func make_ui():
 	snooker_label=label(topcol,"",20)
 	snooker_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	snooker_label.add_theme_color_override("font_color",Color("e9be78"))
+	var stat_row=HBoxContainer.new()
+	stat_row.alignment=BoxContainer.ALIGNMENT_CENTER
+	topcol.add_child(stat_row)
+	for side in range(2):
+		label(stat_row,"PLAYER" if side==0 else "OPPONENT",14)
+		for scope in range(4):
+			var stat_button=Button.new()
+			stat_button.text=STAT_SCOPES[scope]+" ▾"
+			stat_button.add_theme_font_size_override("font_size",15)
+			stat_button.custom_minimum_size=Vector2(94,32)
+			stat_button.pressed.connect(toggle_statistics.bind(side,scope))
+			stat_row.add_child(stat_button)
 	var bottom = PanelContainer.new()
 	base.add_child(bottom)
 	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
@@ -196,14 +222,107 @@ func make_ui():
 	instant_button = button(controls,"Instant match",request_instant_result)
 	skill_label = label(col,"",15)
 	skill_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stats_panel=PanelContainer.new()
+	base.add_child(stats_panel)
+	stats_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	stats_panel.offset_left=-290
+	stats_panel.offset_right=290
+	stats_panel.offset_top=-174
+	stats_panel.offset_bottom=226
+	var stat_style=StyleBoxFlat.new()
+	stat_style.bg_color=Color("13232ff5")
+	stat_style.content_margin_left=18
+	stat_style.content_margin_right=18
+	stat_style.content_margin_top=12
+	stat_style.content_margin_bottom=12
+	stats_panel.add_theme_stylebox_override("panel",stat_style)
+	var stat_col=VBoxContainer.new()
+	stats_panel.add_child(stat_col)
+	var stat_header=HBoxContainer.new()
+	stat_col.add_child(stat_header)
+	stats_heading=label(stat_header,"",21)
+	stats_heading.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	button(stat_header,"Close",close_statistics)
+	stats_text=label(stat_col,"",17)
+	stats_panel.hide()
+
+func close_statistics():
+	stats_panel.hide()
+	stats_side=-1
+	stats_scope=-1
+
+func toggle_statistics(side:int,scope:int):
+	if stats_panel.visible and stats_side==side and stats_scope==scope:
+		close_statistics()
+		return
+	stats_side=side
+	stats_scope=scope
+	stats_panel.show()
+	refresh_statistics()
+
+func stat_inc(key:String,amount:int=1):
+	var d:Dictionary=match_statistics[active]
+	d[key]=int(d.get(key,0))+amount
+
+func stat_pct(d:Dictionary,n:String,k:String)->String:
+	var denom:int=int(d.get(k,0))
+	if denom==0: return "—"
+	return "%.1f%% (%d/%d)" % [100.0*float(d.get(n,0))/denom,int(d.get(n,0)),denom]
+
+func add_scoring_break(d:Dictionary,value:int):
+	if value<=0: return
+	d["breaks"]=int(d.get("breaks",0))+1
+	d["break_points"]=int(d.get("break_points",0))+value
+	d["highest_break"]=maxi(int(d.get("highest_break",0)),value)
+	if value>=50: d["fifties"]=int(d.get("fifties",0))+1
+	if value>=100: d["centuries"]=int(d.get("centuries",0))+1
+	if value>=147: d["maximums"]=int(d.get("maximums",0))+1
+
+func close_scoring_break():
+	add_scoring_break(match_statistics[active],current_break)
+	current_break=0
+
+func refresh_statistics():
+	if stats_panel==null or not stats_panel.visible or stats_side<0: return
+	stats_heading.text=who(stats_side)+" — "+STAT_SCOPES[stats_scope]
+	if not career_match and stats_scope>0:
+		stats_text.text="Career statistics are unavailable in exhibition mode."
+		return
+	var current:Dictionary=match_statistics[stats_side].duplicate(true)
+	if stats_side==active: add_scoring_break(current,current_break)
+	current["frames_won"]=frames[stats_side]
+	current["frames_lost"]=frames[1-stats_side]
+	current["matches_won"]=1 if match_over and frames[stats_side]>=target_frames else 0
+	current["matches_lost"]=1 if match_over and frames[1-stats_side]>=target_frames else 0
+	var d:Dictionary=current if stats_scope==0 else Promoter.merge_match_stats(prior_statistics[stats_side][stats_scope-1],current)
+	var count:int=int(d.get("breaks",0))
+	var avg:String="%.1f" % (float(d.get("break_points",0))/count) if count>0 else "—"
+	var shots:int=int(d.get("shots",0))
+	var total_frames:int=int(d.get("frames_won",0))+int(d.get("frames_lost",0))
+	stats_text.text="Pot / shot accuracy: "+stat_pct(d,"pot_success","pot_attempts")
+	stats_text.text+="\nSafety success: "+stat_pct(d,"safety_success","safety_attempts")
+	stats_text.text+="\nSnooker escapes: "+stat_pct(d,"escape_success","escape_attempts")
+	stats_text.text+="\nAverage scoring break: "+avg+"    Highest: "+("—" if count==0 else str(d.get("highest_break",0)))
+	stats_text.text+="\n50+ breaks: %d    Centuries: %d    147+: %d" % [int(d.get("fifties",0)),int(d.get("centuries",0)),int(d.get("maximums",0))]
+	stats_text.text+="\nShots: %d    Balls potted: %d    Breaks: %d" % [shots,int(d.get("balls_potted",0)),count]
+	stats_text.text+="\nSnookers laid: %d    Fouls: %d    Penalty points: %d" % [int(d.get("snookers_laid",0)),int(d.get("fouls",0)),int(d.get("foul_points",0))]
+	stats_text.text+="\nFrames W/L: %d / %d    Matches W/L: %d / %d" % [int(d.get("frames_won",0)),int(d.get("frames_lost",0)),int(d.get("matches_won",0)),int(d.get("matches_lost",0))]
+	stats_text.text+="\nShot data: %d completed frames measured / %d recorded" % [int(d.get("frames_measured",0)),total_frames]
+	stats_text.text+="\nSafety: legal non-pot safety leaving no easy pot (≤35% model chance)."
+	stats_text.text+="\nEscape: legal stroke from a fully snookered position."
+	stats_text.text+="\nOlder and score-only results have no detailed shot data."
 
 func start_match():
+	if fast_mode!=0: return
 	if career_match:
 		target_frames = int((Promoter.best_of()+1)/2)
 	else:
 		selected = [player_select.selected,opponent_select.selected]
 		target_frames = length_select.selected+2
 	frames = [0,0]
+	match_statistics=[{},{}]
+	fast_mode=0
+	close_statistics()
 	high_break = [0,0]
 	match_over = false
 	instant_pending = false
@@ -247,10 +366,12 @@ func who(i: int) -> String:
 func say(s: String):
 	messages.append(s)
 	if messages.size()>8: messages.pop_front()
+	if fast_mode!=0: return
 	log_label.text = "\n".join(messages)
 	log_label.scroll_to_line(maxi(0,log_label.get_line_count()-3))
 
 func sync_meshes():
+	if fast_mode!=0: return
 	for i in range(meshes.size()):
 		var b = sim.balls[i]
 		meshes[i].visible = b.live
@@ -258,6 +379,7 @@ func sync_meshes():
 		arena.sync_ball(i,b.p,b.live)
 
 func update_score():
+	if fast_mode!=0: return
 	score_label.text = "%s  %d   [%d – %d]   %d  %s" % [who(0),scores[0],frames[0],frames[1],scores[1],who(1)]
 	var target = "colour" if phase==0 else BALL_NAMES[phase]
 	status_label.text = "Best of %d  •  First to %d  •  Frames needed: %d / %d  •  %s  •  %s on  •  Break %d  •  %d reds" % [target_frames*2-1,target_frames,maxi(0,target_frames-frames[0]),maxi(0,target_frames-frames[1]),who(active),target,current_break,sim.reds()]
@@ -289,6 +411,7 @@ func update_score():
 	shot_button.text = "Next frame" if between_frames and not match_over else "Next shot"
 	safety_button.disabled = career_match or shot_in_progress or between_frames or match_over or pending or active!=0
 	if career_match: return_button.disabled=shot_in_progress or pending
+	refresh_statistics()
 
 func request_instant_result():
 	if match_over or instant_pending or instant_frame_pending: return
@@ -334,35 +457,57 @@ func live_frame_chance(chance:float)->float:
 
 func instant_frame_result():
 	if match_over or shot_in_progress: return
-	instant_frame_pending = false
+	instant_frame_pending=false
 	if between_frames: begin_frame()
-	var winner:int = 0 if sim.rng.randf()<live_frame_chance(frame_win_chance()) else 1
-	skipped_frame_winner = winner
-	frames[winner] += 1
-	between_frames = true
-	automatic = false
-	mode_button.text = "Play"
-	free_ball_available = false
-	miss_warning = false
-	say("Frame %d: %s wins (instant simulation)." % [frames[0]+frames[1],who(winner)])
-	if frames[winner]>=target_frames: complete_match(winner)
-	update_score()
-	checkpoint()
+	start_fast_sim(1)
 
 func instant_result():
 	if match_over: return
-	var chance:float = frame_win_chance()
-	# Keep completed frames and account for the current score when simulating the live frame.
-	if not between_frames and (shot_count>0 or scores[0]!=scores[1]):
-		var frame_winner:int = 0 if sim.rng.randf()<live_frame_chance(chance) else 1
-		frames[frame_winner] += 1
-	while frames[0]<target_frames and frames[1]<target_frames:
-		var frame_winner:int = 0 if sim.rng.randf()<chance else 1
-		frames[frame_winner] += 1
-	between_frames = true
-	say("Remaining frames simulated. Recorded high breaks retained.")
-	complete_match(0 if frames[0]>=target_frames else 1)
+	start_fast_sim(2)
+
+func start_fast_sim(mode:int):
+	fast_mode=mode
+	automatic=false
+	instant_pending=false
+	instant_frame_pending=false
+	mode_button.text="Play"
+	mode_button.disabled=true
+	shot_button.disabled=true
+	safety_button.disabled=true
+	instant_button.disabled=true
+	instant_frame_button.disabled=true
+	if career_match: return_button.disabled=true
+	status_label.text="Simulating actual strokes — no animation."
+	instant_button.text="Simulating…" if mode==2 else "Instant match"
+	instant_frame_button.text="Simulating…" if mode==1 else "Instant frame"
+
+func stop_fast_sim():
+	fast_mode=0
+	instant_button.text="Instant match"
+	log_label.text="\n".join(messages)
+	sync_meshes()
 	update_score()
+	checkpoint()
+
+func process_fast_sim():
+	var deadline:int=Time.get_ticks_msec()+18
+	while Time.get_ticks_msec()<deadline:
+		if match_over or (between_frames and fast_mode==1):
+			stop_fast_sim()
+			return
+		if not shot_in_progress:
+			next_shot()
+		if shot_in_progress:
+			var steps:int=0
+			while sim.moving and steps<1200 and Time.get_ticks_msec()<deadline:
+				sim.step()
+				steps+=1
+			if not sim.moving:
+				shot_in_progress=false
+				resolve_shot()
+	# Keep the interface responsive without rendering individual strokes.
+	status_label.text="Simulating actual strokes — frames %d–%d / first to %d" % [frames[0],frames[1],target_frames]
+	refresh_statistics()
 
 func toggle_auto():
 	if match_over or instant_pending or instant_frame_pending: return
@@ -379,7 +524,7 @@ func next_shot():
 	if match_over or shot_in_progress: return
 	if between_frames:
 		begin_frame()
-		checkpoint()
+		if fast_mode==0: checkpoint()
 		return
 	var legal: Array[int] = []
 	for i in range(1,sim.balls.size()):
@@ -392,7 +537,7 @@ func next_shot():
 		return
 	var skills: Array = career_skills[active] if career_match else SKILLS[selected[active]]
 	if check_concession(): 
-		checkpoint()
+		if fast_mode==0: checkpoint()
 		return
 	var remaining=sim.points_remaining(phase)
 	var deficit=scores[1-active]-scores[active]
@@ -410,8 +555,11 @@ func next_shot():
 		if free_nomination>=0:
 			legal=[free_nomination]
 			say("%s nominates %s as a free ball." % [who(active),BALL_NAMES[sim.balls[free_nomination].value]])
+	var escape_targets=sim.legal_for_phase(phase)
+	stroke_escape=not escape_targets.is_empty() and sim.snooker_quality(sim.balls[0].p,escape_targets)>=1.0 and free_nomination<0
 	capture_stroke()
 	var plan=sim.plan(legal,skills,force_safety or shot_count==0 or seek_snooker,must_attack and not seek_snooker,seek_snooker,reply_legal,phase,current_break>0)
+	stroke_attack=bool(plan.pot)
 	free_ball_available=false
 	cue_in_hand=false
 	force_safety = false
@@ -419,13 +567,16 @@ func next_shot():
 	var description = "attempts the %s" % BALL_NAMES[nominated] if plan.pot else ("tries to lay a snooker on the %s" % BALL_NAMES[nominated] if seek_snooker else "plays safe / escape on %s" % BALL_NAMES[nominated])
 	if bool(plan.get("develops_pack",false)): description+=" and tries to develop the reds"
 	say("%s %s." % [who(active),description])
-	arena.show_stroke(sim.balls[0].p,plan.dir,speed)
+	if fast_mode==0: arena.show_stroke(sim.balls[0].p,plan.dir,speed)
 	sim.strike(plan.dir,plan.speed,plan.spin)
 	shot_in_progress = true
 	shot_count += 1
 	update_score()
 
 func _process(delta):
+	if fast_mode!=0:
+		process_fast_sim()
+		return
 	if arena!=null: arena.animate_stroke(delta)
 	if shot_in_progress:
 		accumulator += minf(delta,0.1)*speed
@@ -462,7 +613,7 @@ func handle_foul(foul:int,wrong_contact:bool,old_phase:int):
 	var offender=active
 	var incoming=1-active
 	scores[incoming]+=foul
-	current_break=0
+	close_scoring_break()
 	var old=Sim.new()
 	old.balls=pre_stroke.get("balls",sim.balls).duplicate(true)
 	var old_legal=old.legal_for_phase(old_phase)
@@ -543,6 +694,7 @@ func resolve_shot():
 		foul=maxi(4,on)
 		if sim.first_hit>=0: foul=maxi(foul,int(sim.balls[sim.first_hit].value))
 		if free>=0: foul=maxi(foul,int(sim.balls[free].value))
+	if not sim.balls[0].live: foul=maxi(foul,maxi(4,on))
 	var free_potted=false
 	var actual_potted=0
 	for i in sim.sunk:
@@ -568,6 +720,27 @@ func resolve_shot():
 	for i in sim.sunk:
 		var value:int=sim.balls[i].value
 		if i==free or (value>1 and (phase<=1 or foul>0)): sim.respot(i)
+	stat_inc("shots")
+	if stroke_attack:
+		stat_inc("pot_attempts")
+		if foul==0 and points>0: stat_inc("pot_success")
+	elif not stroke_escape:
+		stat_inc("safety_attempts")
+		if foul==0 and points==0:
+			var reply_phase:int=Referee.next_on(sim,old_phase)
+			var reply_targets=sim.legal_for_phase(reply_phase)
+			if not reply_targets.is_empty():
+				var snookered:bool=sim.snooker_quality(sim.balls[0].p,reply_targets)>=1.0
+				if snookered: stat_inc("snookers_laid")
+				if snookered or sim.best_reply(sim.balls[0].p,reply_targets,skills_for(1-active))<=0.35: stat_inc("safety_success")
+	if stroke_escape:
+		stat_inc("escape_attempts")
+		if foul==0: stat_inc("escape_success")
+	if foul>0:
+		stat_inc("fouls")
+		stat_inc("foul_points",foul)
+	elif points>0:
+		stat_inc("balls_potted",actual_potted+(1 if free_potted else 0))
 	free_nomination=-1
 	free_ball_available=false
 	if foul>0:
@@ -625,10 +798,12 @@ func check_concession()->bool:
 	return false
 
 func end_visit():
-	current_break = 0
+	close_scoring_break()
 	active = 1-active
 
 func finish_frame(forced_winner:int=-1):
+	close_scoring_break()
+	for d in match_statistics: d["frames_measured"]=int(d.get("frames_measured",0))+1
 	var winner = forced_winner if forced_winner>=0 else (0 if scores[0]>scores[1] else 1)
 	frames[winner] += 1
 	say("%s wins the frame %d–%d." % [who(winner),scores[winner],scores[1-winner]])
@@ -647,15 +822,15 @@ func complete_match(winner:int):
 	instant_button.text = "Instant match"
 	say("MATCH: %s wins %d–%d." % [who(winner),frames[winner],frames[1-winner]])
 	if career_match:
-		Promoter.complete_match(winner==0,frames[0],frames[1],high_break[0])
+		Promoter.complete_match(winner==0,frames[0],frames[1],high_break[0],match_statistics)
 		return_button.disabled = false
 		return_button.text="Return to career"
 
 func checkpoint():
-	if not career_match or match_over or shot_in_progress: return
+	if not career_match or match_over or shot_in_progress or fast_mode!=0: return
 	var balls: Array=[]
 	for b in sim.balls: balls.append({"value":b.value,"x":b.p.x,"y":b.p.y,"live":b.live})
-	Promoter.data["match_snapshot"]={"engine_revision":ENGINE_REVISION,"miss_sequence":miss_sequence,"miss_warning":miss_warning,"free_ball_available":free_ball_available,"cue_in_hand":cue_in_hand,"balls":balls,"scores":scores.duplicate(),"frames":frames.duplicate(),"active":active,"phase":phase,"nominated":nominated,"current_break":current_break,"high_break":high_break.duplicate(),"shot_count":shot_count,"between_frames":between_frames,"skipped_frame_winner":skipped_frame_winner,"rng_state":str(sim.rng.state),"messages":Array(messages)}
+	Promoter.data["match_snapshot"]={"engine_revision":ENGINE_REVISION,"statistics":match_statistics.duplicate(true),"miss_sequence":miss_sequence,"miss_warning":miss_warning,"free_ball_available":free_ball_available,"cue_in_hand":cue_in_hand,"balls":balls,"scores":scores.duplicate(),"frames":frames.duplicate(),"active":active,"phase":phase,"nominated":nominated,"current_break":current_break,"high_break":high_break.duplicate(),"shot_count":shot_count,"between_frames":between_frames,"skipped_frame_winner":skipped_frame_winner,"rng_state":str(sim.rng.state),"messages":Array(messages)}
 	Promoter.save_career()
 
 func restore_match(s: Dictionary):
@@ -672,6 +847,7 @@ func restore_match(s: Dictionary):
 	current_break=int(s.current_break)
 	high_break=[int(s.high_break[0]),int(s.high_break[1])]
 	shot_count=int(s.shot_count)
+	match_statistics=s.get("statistics",[{},{}]).duplicate(true)
 	between_frames=bool(s.between_frames)
 	skipped_frame_winner=int(s.get("skipped_frame_winner",-1))
 	miss_sequence=int(s.get("miss_sequence",0))
