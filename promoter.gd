@@ -805,9 +805,46 @@ func match_skills(id:int)->Array:
 	for value in player(id).skills: result.append(clampf(float(value)+form,1,100)/5.0)
 	return result
 
-func complete_match(won:bool,a_frames:int,b_frames:int,high_break:int):
+# Additive counters use raw numerators and denominators, never averaged percentages.
+const STAT_KEYS=["shots","pot_attempts","pot_success","balls_potted","safety_attempts","safety_success","escape_attempts","escape_success","snookers_laid","fouls","foul_points","breaks","break_points","fifties","centuries","maximums","frames_measured","frames_won","frames_lost","matches_won","matches_lost"]
+
+func merge_match_stats(a:Dictionary,b:Dictionary)->Dictionary:
+	var result:Dictionary={}
+	for k in STAT_KEYS: result[k]=int(a.get(k,0))+int(b.get(k,0))
+	result["highest_break"]=maxi(int(a.get("highest_break",0)),int(b.get("highest_break",0)))
+	return result
+
+func stats_for(id:int,scope:int)->Dictionary:
+	var key=str(id)
+	if scope==1: return data.event.get("statistics",{}).get(key,{}).duplicate(true)
+	var all:Dictionary=data.get("match_statistics",{})
+	var bucket:Dictionary=all.get(key,{})
+	if scope==2: return bucket.get("seasons",{}).get(str(year()),{}).duplicate(true)
+	return bucket.get("career",{}).duplicate(true)
+
+func record_match_stats(id:int,raw:Dictionary,wins:int,losses:int,won:bool):
+	var key=str(id)
+	var delta=raw.duplicate(true)
+	delta["frames_won"]=wins
+	delta["frames_lost"]=losses
+	delta["matches_won"]=1 if won else 0
+	delta["matches_lost"]=0 if won else 1
+	if not data.has("match_statistics"): data["match_statistics"]={}
+	var all:Dictionary=data.match_statistics
+	if not all.has(key): all[key]={"career":{},"seasons":{}}
+	var bucket:Dictionary=all[key]
+	bucket["career"]=merge_match_stats(bucket.get("career",{}),delta)
+	var season_key=str(year())
+	bucket.seasons[season_key]=merge_match_stats(bucket.seasons.get(season_key,{}),delta)
+	if not data.event.is_empty():
+		if not data.event.has("statistics"): data.event["statistics"]={}
+		data.event.statistics[key]=merge_match_stats(data.event.statistics.get(key,{}),delta)
+
+func complete_match(won:bool,a_frames:int,b_frames:int,high_break:int,statistics:Array=[]):
 	if data.fixture.is_empty(): return
 	var f:Dictionary=data.fixture
+	record_match_stats(int(f.a),statistics[0] if statistics.size()>0 else {},a_frames,b_frames,won)
+	record_match_stats(int(f.b),statistics[1] if statistics.size()>1 else {},b_frames,a_frames,not won)
 	data.event.played[str(f.key)]={"a":int(f.a),"b":int(f.b),"winner":int(f.a) if won else int(f.b),"af":a_frames,"bf":b_frames}
 	data.fixture={}
 	data.match_snapshot={}
@@ -850,7 +887,10 @@ func resolve_round():
 			next.append(maxi(a,b))
 			continue
 		var result:Dictionary=e.played.get(str(i),{})
-		if result.is_empty(): result=fast_match(a,b)
+		if result.is_empty():
+			result=fast_match(a,b)
+			record_match_stats(a,{},int(result.af),int(result.bf),int(result.winner)==a)
+			record_match_stats(b,{},int(result.bf),int(result.af),int(result.winner)==b)
 		var winner=int(result.winner)
 		var loser=b if winner==a else a
 		prize(loser,r,e.info)
