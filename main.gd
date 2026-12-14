@@ -188,9 +188,10 @@ func make_ui():
 		label(stat_row,"PLAYER" if side==0 else "OPPONENT",14)
 		for scope in range(4):
 			var stat_button=Button.new()
-			stat_button.text=STAT_SCOPES[scope]+" ▾"
+			stat_button.text=["M","T","S","L"][scope]
+			stat_button.tooltip_text=STAT_SCOPES[scope]
 			stat_button.add_theme_font_size_override("font_size",15)
-			stat_button.custom_minimum_size=Vector2(94,32)
+			stat_button.custom_minimum_size=Vector2(36,30)
 			stat_button.pressed.connect(toggle_statistics.bind(side,scope))
 			stat_row.add_child(stat_button)
 	var bottom = PanelContainer.new()
