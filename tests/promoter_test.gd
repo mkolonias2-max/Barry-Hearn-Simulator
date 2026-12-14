@@ -271,7 +271,7 @@ func verify_resumed_match(s):
 	match_scene.update_camera()
 	check(match_scene.arena.camera.projection==Camera3D.PROJECTION_ORTHOGONAL,"Overhead camera optional")
 	check(match_scene.snooker_label.text.contains("2 SNOOKERS"),"New scoreboard active in old saved match")
-	check(s.data.match_snapshot.get("engine_revision","")=="15","Resumed checkpoint uses new engine revision")
+	check(s.data.match_snapshot.get("engine_revision","")==match_scene.ENGINE_REVISION,"Resumed checkpoint uses new engine revision")
 	# The actual resumed match must play a non-potting snooker attempt.
 	match_scene.next_shot()
 	check(match_scene.chasing_snookers,"Trailing striker enters snooker mode")
@@ -339,26 +339,65 @@ func verify_referee(m):
 	m.resolve_shot()
 	check(m.scores==[2,0] and m.phase==2 and m.sim.balls[6].live,"Free ball scores ball-on value and is respotted; actual yellow remains on")
 
+func prepare_instant_black(m):
+	m.begin_frame()
+	set_instant_black(m)
+
+func set_instant_black(m):
+	for i in range(1,m.sim.balls.size()): m.sim.balls[i].live=i==6
+	m.sim.balls[0].p=Vector2(-0.15,0.05)
+	m.sim.balls[6].p=Vector2(0,0.48)
+	m.phase=7
+	m.active=0
+	m.scores=[51,48]
+	m.shot_count=1
+	m.sim.rng.seed=10
+
+func drain_instant_sim(m):
+	var deadline:int=Time.get_ticks_msec()+15000
+	while m.fast_mode!=0 and Time.get_ticks_msec()<deadline:
+		m.process_fast_sim()
+	check(m.fast_mode==0,"Instant physics simulation finishes within bounded test time")
+
 func verify_instant_frame(s,m):
 	m.target_frames=int((s.best_of()+1)/2)
 	m.frames=[0,0]
 	m.high_break=[68,33]
-	m.begin_frame()
+	m.match_statistics=[{},{}]
+	prepare_instant_black(m)
 	m.request_instant_frame()
-	check(m.frames[0]+m.frames[1]==1 and m.between_frames and not m.match_over,"Instant frame skips exactly one frame")
-	check(m.high_break==[68,33],"Instant frame preserves earned breaks")
-	check(s.can_play() and s.data.match_snapshot.get("skipped_frame_winner",-1)>=0,"Instant frame checkpoint persists")
+	check(m.fast_mode==1,"Instant frame queues actual strokes")
+	drain_instant_sim(m)
+	if m.fast_mode!=0: return
+	check(m.frames[0]+m.frames[1]==1 and m.between_frames and not m.match_over,"Instant frame completes exactly one frame")
+	check(m.high_break[0]>=68 and m.high_break[1]>=33,"Instant frame preserves earned breaks")
+	check(int(m.match_statistics[0].get("shots",0))+int(m.match_statistics[1].get("shots",0))>0,"Actual strokes measured")
+	check(s.can_play() and int(s.data.match_snapshot.get("statistics",[{},{}])[0].get("frames_measured",0))==1,"Instant frame checkpoint persists statistics")
 	m.restore_match(s.data.match_snapshot)
-	check(m.frames[0]+m.frames[1]==1 and m.skipped_frame_winner>=0,"Simulated frame survives reload")
+	check(m.frames[0]+m.frames[1]==1 and int(m.match_statistics[0].get("frames_measured",0))==1,"Simulated frame survives reload")
 	m.request_instant_frame()
+	set_instant_black(m)
+	drain_instant_sim(m)
+	if m.fast_mode!=0: return
 	check(m.frames[0]+m.frames[1]==2 and not m.match_over,"Instant next frame does not skip extra frames")
 	m.next_shot()
 	check(not m.between_frames and m.frames[0]+m.frames[1]==2,"Normal play resumes after frame simulation")
 	var fixture_key:String=str(s.data.fixture.key)
-	while not m.match_over:
-		m.request_instant_frame()
-	check(maxi(int(m.frames[0]),int(m.frames[1]))==m.target_frames,"Instant frame ends match at winning target")
+	var id:int=int(s.data.fixture.a)
+	m.frames=[m.target_frames-1,m.target_frames-1]
+	prepare_instant_black(m)
+	m.request_instant_result()
+	drain_instant_sim(m)
+	if m.fast_mode!=0: return
+	check(maxi(int(m.frames[0]),int(m.frames[1]))==m.target_frames and m.match_over,"Instant match ends at winning target")
 	check(not s.can_play() and s.data.event.played.has(fixture_key),"Deciding simulated frame records career result")
+	var lifetime:Dictionary=s.stats_for(id,3)
+	check(int(lifetime.get("frames_measured",0))==3,"Lifetime measured frames persist")
 	var final_frames:Array=m.frames.duplicate()
 	m.request_instant_frame()
 	check(m.frames==final_frames,"Completed match cannot award extra frames")
+	check(not m.stats_panel.visible,"Statistics initially hidden")
+	m.toggle_statistics(0,3)
+	check(m.stats_panel.visible and m.stats_heading.text.contains("Lifetime"),"Lifetime statistics opens")
+	m.toggle_statistics(0,3)
+	check(not m.stats_panel.visible,"Same button hides statistics")
