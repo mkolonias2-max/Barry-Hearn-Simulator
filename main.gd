@@ -1,7 +1,7 @@
 extends Node3D
 
 const Sim = preload("res://table_sim.gd")
-const ENGINE_REVISION = "16"
+const ENGINE_REVISION = "17"
 const Referee=preload("res://referee.gd")
 const Arena=preload("res://arena.gd")
 const NAMES = ["Break Builder","Grinder","Long-Pot Ambusher","Technician","Escape Artist","Young Chaos Prodigy"]
@@ -73,6 +73,7 @@ var skipped_frame_winner:int = -1
 var match_statistics:Array=[{},{}]
 var prior_statistics:Array=[[{},{},{}],[{},{},{}]]
 var stroke_attack:bool=false
+var stroke_long:bool=false
 var stroke_escape:bool=false
 var stats_panel:PanelContainer
 var stats_heading:Label
@@ -80,6 +81,12 @@ var stats_text:Label
 var stats_side:int=-1
 var stats_scope:int=-1
 var fast_mode:int=0 # 1 frame, 2 match
+var model_reds:int=15
+var model_snookered:bool=false
+var model_position:float=0.5
+var model_strokes:int=0
+var model_skills:Array=[]
+var model_live:bool=false
 const STAT_SCOPES=["Match","Tournament","Season","Lifetime"]
 
 func _ready():
@@ -300,7 +307,7 @@ func refresh_statistics():
 	var avg:String="%.1f" % (float(d.get("break_points",0))/count) if count>0 else "—"
 	var shots:int=int(d.get("shots",0))
 	var total_frames:int=int(d.get("frames_won",0))+int(d.get("frames_lost",0))
-	stats_text.text="Pot / shot accuracy: "+stat_pct(d,"pot_success","pot_attempts")
+	stats_text.text="Pot accuracy: "+stat_pct(d,"pot_success","pot_attempts")+"    Long pots: "+stat_pct(d,"long_pots","long_attempts")
 	stats_text.text+="\nSafety success: "+stat_pct(d,"safety_success","safety_attempts")
 	stats_text.text+="\nSnooker escapes: "+stat_pct(d,"escape_success","escape_attempts")
 	stats_text.text+="\nAverage scoring break: "+avg+"    Highest: "+("—" if count==0 else str(d.get("highest_break",0)))
@@ -308,8 +315,9 @@ func refresh_statistics():
 	stats_text.text+="\nShots: %d    Balls potted: %d    Breaks: %d" % [shots,int(d.get("balls_potted",0)),count]
 	stats_text.text+="\nSnookers laid: %d    Fouls: %d    Penalty points: %d" % [int(d.get("snookers_laid",0)),int(d.get("fouls",0)),int(d.get("foul_points",0))]
 	stats_text.text+="\nFrames W/L: %d / %d    Matches W/L: %d / %d" % [int(d.get("frames_won",0)),int(d.get("frames_lost",0)),int(d.get("matches_won",0)),int(d.get("matches_lost",0))]
-	stats_text.text+="\nShot data: %d completed frames measured / %d recorded" % [int(d.get("frames_measured",0)),total_frames]
-	stats_text.text+="\nSafety: legal non-pot safety leaving no easy pot (≤35% model chance)."
+	stats_text.text+="\nShot data: %d completed frames / %d recorded" % [int(d.get("frames_measured",0)),total_frames]
+	stats_text.text+="\nFast-model shots: %d (other shots use table physics)" % int(d.get("model_shots",0))
+	stats_text.text+="\nSafety: legal safety leaving no easy pot (model estimate)."
 	stats_text.text+="\nEscape: legal stroke from a fully snookered position."
 	stats_text.text+="\nOlder and score-only results have no detailed shot data."
 
@@ -478,7 +486,9 @@ func start_fast_sim(mode:int):
 	instant_button.disabled=true
 	instant_frame_button.disabled=true
 	if career_match: return_button.disabled=true
-	status_label.text="Simulating actual strokes — no animation."
+	model_skills=[skills_for(0),skills_for(1)]
+	model_live=false
+	status_label.text="Simulating shot outcomes…"
 	instant_button.text="Simulating…" if mode==2 else "Instant match"
 	instant_frame_button.text="Simulating…" if mode==1 else "Instant frame"
 
@@ -490,28 +500,158 @@ func stop_fast_sim():
 	update_score()
 	checkpoint()
 
+# Fast instant mode uses individual shot outcomes without trajectory integration.
+func init_model_frame():
+	model_reds=sim.reds()
+	model_strokes=0
+	model_live=true
+	var legal=sim.legal_for_phase(phase)
+	model_snookered=not legal.is_empty() and not free_ball_available and sim.snooker_quality(sim.balls[0].p,legal)>=1.0
+	model_position=clampf(sim.best_reply(sim.balls[0].p,legal,model_skills[active]),0.12,0.98) if not legal.is_empty() else 0.4
+
+func model_remaining()->int:
+	if phase==0: return model_reds*8+34
+	if phase==1: return model_reds*8+27
+	var points:int=0
+	for value in range(phase,8): points+=value
+	return points
+
+func finish_model_frame():
+	model_live=false
+	free_ball_available=false
+	miss_warning=false
+	for i in range(1,sim.balls.size()): sim.balls[i].live=false
+	finish_frame()
+
+func model_next_visit():
+	end_visit()
+	if phase==0: phase=1 if model_reds>0 else 2
+	model_position=clampf(sim.rng.randf_range(0.20,0.85),0.05,0.98)
+
+func model_tie_black():
+	close_scoring_break()
+	phase=7
+	model_reds=0
+	active=1-active
+	model_snookered=false
+	model_position=0.6
+	free_ball_available=false
+
+func model_score(points:int):
+	scores[active]+=points
+	current_break+=points
+	high_break[active]=maxi(high_break[active],current_break)
+
+func simulate_model_stroke():
+	var deficit:int=int(scores[1-active])-int(scores[active])
+	var remaining:int=model_remaining()
+	var behind:int=0 if scores[0]<scores[1] else 1
+	var margin:int=absi(int(scores[0])-int(scores[1]))
+	if phase==7 and margin>7:
+		finish_model_frame()
+		return
+	var needs:int=ceili(float(maxi(0,margin-remaining))/float(maxi(4,phase)))
+	if needs>=4 and (active==behind or current_break==0):
+		finish_model_frame()
+		return
+	var rng:RandomNumberGenerator=sim.rng
+	var skill:Array=model_skills[active]
+	var opponent:Array=model_skills[1-active]
+	var technique:float=(float(skill[4])*0.5+float(skill[1])*0.5)/20.0
+	var control:float=(float(skill[2])+float(skill[3]))/40.0
+	var defence:float=float(skill[7])/20.0
+	var long_skill:float=float(skill[0])/20.0
+	var escaping:bool=model_snookered and not free_ball_available
+	var chasing:bool=deficit>remaining
+	var forced_attack:bool=model_strokes>220 and not chasing and not escaping
+	var attack_chance:float=clampf(0.43+model_position*0.52+float(skill[8])*0.003,0.3,0.99)
+	if current_break>0: attack_chance=clampf(attack_chance+0.22,0.0,0.995)
+	var attack:bool=not escaping and not chasing and (forced_attack or (shot_count>0 and rng.randf()<attack_chance))
+	var long_pot:bool=attack and current_break==0 and rng.randf()<clampf(0.55-model_position*0.45,0.08,0.45)
+	var on:int=phase
+	if phase==0:
+		# Position and control influence colour selection, not just pot accuracy.
+		on=7 if rng.randf()<0.45+control*0.40 else (5 if rng.randf()<0.65 else rng.randi_range(2,6))
+	if on<1: on=1
+	model_strokes+=1
+	shot_count+=1
+	stat_inc("shots")
+	stat_inc("model_shots")
+	if attack:
+		stat_inc("pot_attempts")
+		if long_pot: stat_inc("long_attempts")
+	elif escaping: stat_inc("escape_attempts")
+	else: stat_inc("safety_attempts")
+	var foul_chance:float=clampf(0.035-0.027*technique,0.003,0.04)
+	if escaping: foul_chance=clampf(0.49-0.40*defence,0.06,0.50)
+	var foul:bool=rng.randf()<foul_chance
+	var used_free:bool=free_ball_available and attack and not escaping and phase!=0 and phase!=7
+	free_ball_available=false
+	if foul:
+		var penalty:int=maxi(4,on)
+		stat_inc("fouls")
+		stat_inc("foul_points",penalty)
+		scores[1-active]+=penalty
+		if phase==7:
+			if scores[0]!=scores[1]: finish_model_frame()
+			else: model_tie_black()
+			return
+		model_next_visit()
+		model_snookered=false
+		return
+	if escaping:
+		stat_inc("escape_success")
+		model_next_visit()
+		model_snookered=false
+		return
+	if attack:
+		var probability:float=clampf(0.40+technique*0.47+model_position*0.12,0.30,0.985)
+		if long_pot: probability=clampf(0.30+long_skill*0.47+model_position*0.12,0.18,0.91)
+		if forced_attack: probability=maxf(probability,0.75)
+		if rng.randf()<probability:
+			stat_inc("pot_success")
+			if long_pot: stat_inc("long_pots")
+			stat_inc("balls_potted")
+			model_score(on)
+			model_snookered=false
+			model_position=clampf(rng.randfn(0.34+control*0.57,0.16),0.10,0.99)
+			if phase==1:
+				if not used_free: model_reds=maxi(0,model_reds-1)
+				phase=0
+			elif phase==0: phase=1 if model_reds>0 else 2
+			elif phase==7:
+				if scores[0]!=scores[1]: finish_model_frame()
+				else: model_tie_black()
+			elif not used_free: phase+=1
+			return
+		model_next_visit()
+		model_snookered=false
+		return
+	var success:bool=rng.randf()<clampf(0.32+defence*0.53,0.25,0.90)
+	if success: stat_inc("safety_success")
+	var laid:bool=success and rng.randf()<clampf((0.05+defence*0.10)*(2.1 if chasing else 1.0)-float(opponent[7])*0.001,0.02,0.35)
+	if laid: stat_inc("snookers_laid")
+	model_next_visit()
+	model_snookered=laid
+	model_position=rng.randf_range(0.10,0.34) if success else rng.randf_range(0.55,0.98)
+
 func process_fast_sim():
 	var deadline:int=Time.get_ticks_msec()+18
 	while Time.get_ticks_msec()<deadline:
 		if match_over or (between_frames and fast_mode==1):
 			stop_fast_sim()
 			return
-		if not shot_in_progress:
-			next_shot()
-		if shot_in_progress:
-			var steps:int=0
-			while sim.moving and steps<1200 and Time.get_ticks_msec()<deadline:
-				sim.step()
-				steps+=1
-			if not sim.moving:
-				shot_in_progress=false
-				resolve_shot()
-	# Keep the interface responsive without rendering individual strokes.
-	status_label.text="Simulating actual strokes — frames %d–%d / first to %d" % [frames[0],frames[1],target_frames]
+		if between_frames:
+			begin_frame()
+			model_live=false
+		if not model_live: init_model_frame()
+		simulate_model_stroke()
+	status_label.text="Simulating shots — frames %d–%d / first to %d" % [frames[0],frames[1],target_frames]
 	refresh_statistics()
 
+
 func toggle_auto():
-	if match_over or instant_pending or instant_frame_pending: return
+	if match_over or fast_mode!=0 or instant_pending or instant_frame_pending: return
 	automatic = not automatic
 	mode_button.text = "Pause" if automatic else "Play"
 	if automatic and not shot_in_progress: delay = 0.0
@@ -561,6 +701,7 @@ func next_shot():
 	capture_stroke()
 	var plan=sim.plan(legal,skills,force_safety or shot_count==0 or seek_snooker,must_attack and not seek_snooker,seek_snooker,reply_legal,phase,current_break>0)
 	stroke_attack=bool(plan.pot)
+	stroke_long=stroke_attack and Vector2(sim.balls[0].p).distance_to(Vector2(sim.balls[int(plan.i)].p))>1.4
 	free_ball_available=false
 	cue_in_hand=false
 	force_safety = false
@@ -724,7 +865,10 @@ func resolve_shot():
 	stat_inc("shots")
 	if stroke_attack:
 		stat_inc("pot_attempts")
-		if foul==0 and points>0: stat_inc("pot_success")
+		if stroke_long: stat_inc("long_attempts")
+		if foul==0 and points>0:
+			stat_inc("pot_success")
+			if stroke_long: stat_inc("long_pots")
 	elif not stroke_escape:
 		stat_inc("safety_attempts")
 		if foul==0 and points==0:
