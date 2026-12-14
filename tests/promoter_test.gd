@@ -293,6 +293,7 @@ func verify_resumed_match(s):
 	verify_instant_frame(s,match_scene)
 	root.remove_child(match_scene)
 	match_scene.free()
+	verify_fast_full_match(s)
 
 func verify_referee(m):
 	var Ref=preload("res://referee.gd")
@@ -357,7 +358,7 @@ func drain_instant_sim(m):
 	var deadline:int=Time.get_ticks_msec()+15000
 	while m.fast_mode!=0 and Time.get_ticks_msec()<deadline:
 		m.process_fast_sim()
-	check(m.fast_mode==0,"Instant physics simulation finishes within bounded test time")
+	check(m.fast_mode==0,"Instant shot simulation finishes within bounded test time")
 
 func verify_instant_frame(s,m):
 	m.target_frames=int((s.best_of()+1)/2)
@@ -401,3 +402,31 @@ func verify_instant_frame(s,m):
 	check(m.stats_panel.visible and m.stats_heading.text.contains("Lifetime"),"Lifetime statistics opens")
 	m.toggle_statistics(0,3)
 	check(not m.stats_panel.visible,"Same button hides statistics")
+
+func verify_fast_full_match(s):
+	s.match_requested=false
+	var scene=load("res://Main.tscn").instantiate()
+	root.add_child(scene)
+	scene.target_frames=18
+	scene.sim.rng.seed=1234
+	var started:int=Time.get_ticks_msec()
+	scene.request_instant_result()
+	check(scene.fast_mode==2,"Full best-of-35 instant match starts")
+	drain_instant_sim(scene)
+	var elapsed:int=Time.get_ticks_msec()-started
+	print("Fast shot model best-of-35: %d ms" % elapsed)
+	check(elapsed<5000,"Full long match finishes within five seconds on build runner")
+	check(scene.match_over and maxi(int(scene.frames[0]),int(scene.frames[1]))==18,"Full match reaches correct winning target")
+	var shots:int=0
+	for side in range(2):
+		var d:Dictionary=scene.match_statistics[side]
+		shots+=int(d.get("shots",0))
+		check(int(d.get("model_shots",0))==int(d.get("shots",0)),"All instant shots individually counted")
+		check(int(d.get("pot_success",0))<=int(d.get("pot_attempts",0)),"Pot accuracy denominator valid")
+		check(int(d.get("safety_success",0))<=int(d.get("safety_attempts",0)),"Safety denominator valid")
+		check(int(d.get("escape_success",0))<=int(d.get("escape_attempts",0)),"Escape denominator valid")
+		check(int(d.get("long_pots",0))<=int(d.get("long_attempts",0)),"Long pot denominator valid")
+		check(int(d.get("frames_measured",0))==int(scene.frames[0])+int(scene.frames[1]),"Every simulated frame records shot data")
+	check(shots>100,"Full match generates substantial shot data")
+	root.remove_child(scene)
+	scene.free()
