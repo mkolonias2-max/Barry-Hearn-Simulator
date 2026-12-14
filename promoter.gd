@@ -3,6 +3,9 @@ extends Node
 const Roster=preload("res://real_roster.gd")
 const SKILLS=["Long Potting","Break-Building Efficiency","Cue Ball Control","Positional Recovery","Cue Action","Cue Ball Effects Strength","Rest Play / Bridging","Defense & Escape","Shot Selection","Tempo Control","Endgame (Colours)"]
 const ROUND_NAMES=["Last 128","Last 64","Last 32","Last 16","Quarter-final","Semi-final","Final"]
+const INTAKE_SIZE=6
+# Private academy personality rolls: never displayed as guaranteed scouting information.
+const ACADEMY_TRAITS=["dedicated","natural","late_bloomer","balanced","balanced","inconsistent","complacent","pressure_prone"]
 const PRIZE_SHARES=[0.036,0.06,0.10,0.16,0.25,0.40,0.60,1.0]
 const CALENDAR = [
 	{"name":"Championship League (Ranking)","start":1,"duration":2,"kind":"Ranking","field":128,"entry":"open","prize":33000,"formats":[5,5,5,5,5,5,5],"major":false},
@@ -123,23 +126,103 @@ func intake():
 	data.signings=0
 	data.extra_slot=false
 	if year()==int(data.blocked_intake_year):
-		note("No academy intake this season: both prospects were signed last year.")
+		note("No academy intake this season: both signing slots were used last year.")
 		return
+	for k in range(INTAKE_SIZE):
+		add_academy_prospect()
+	note("Annual intake: %d prospects shortlisted, with two representation slots available." % INTAKE_SIZE)
+
+func add_academy_prospect():
 	var first=["Ethan","Luca","Oliver","Rhys","Leo","Noah","Sam","Dylan","Alex","Finlay","Hugo","Kai"]
 	var last=["Pike","Mercer","Voss","Bennett","Keane","Rowe","Hart","Maddox","Vale","Cole","Nolan","West"]
-	for k in range(2):
-		var id=data.players.size()
-		var skill:Array=[]
-		var potential:Array=[]
-		var base=rng.randi_range(43,70)
-		for i in range(11):
-			var rating=clampi(base+rng.randi_range(-12,12),25,82)
-			skill.append(rating)
-			potential.append(clampi(rating+rng.randi_range(12,39),rating,100))
-		var name=first[rng.randi_range(0,first.size()-1)]+" "+last[rng.randi_range(0,last.size()-1)]
-		data.players.append({"id":id,"name":name,"age":rng.randi_range(16,19),"intake_year":year(),"skills":skill,"potential":potential,"focus":rng.randf_range(0.65,1.3),"volatility":rng.randf_range(0.7,1.7),"pro":false})
-		data.prospects.append(id)
-	note("Annual intake: scouting has narrowed the shortlist to two prospects.")
+	var id:int=data.players.size()
+	var skill:Array=[]
+	var potential:Array=[]
+	var roll:float=rng.randf()
+	var base:int=rng.randi_range(60,68)
+	if roll<0.07: base=rng.randi_range(75,81)
+	elif roll<0.30: base=rng.randi_range(69,74)
+	# Exact target overall, with distinct individual skill profiles.
+	for i in range(11):
+		skill.append(clampi(base+rng.randi_range(-12,12),40,95))
+	var total:int=0
+	for rating in skill: total+=int(rating)
+	while total!=base*11:
+		var index:int=rng.randi_range(0,10)
+		var step:int=1 if total<base*11 else -1
+		var adjusted:int=clampi(int(skill[index])+step,40,95)
+		total+=adjusted-int(skill[index])
+		skill[index]=adjusted
+	var talent_roll:float=rng.randf()
+	var ceiling:int=rng.randi_range(79,89)
+	if talent_roll<0.10: ceiling=rng.randi_range(94,99)
+	elif talent_roll<0.35: ceiling=rng.randi_range(89,95)
+	elif talent_roll>0.85: ceiling=rng.randi_range(73,80)
+	ceiling=maxi(ceiling,base+5)
+	for i in range(11):
+		potential.append(clampi(ceiling+rng.randi_range(-7,7),int(skill[i]),100))
+	var name:String=first[rng.randi_range(0,first.size()-1)]+" "+last[rng.randi_range(0,last.size()-1)]
+	var prospect:Dictionary={"id":id,"name":name,"age":rng.randi_range(16,19),"intake_year":year(),"skills":skill,"potential":potential,"focus":rng.randf_range(0.85,1.15),"volatility":rng.randf_range(0.85,1.25),"pro":false}
+	assign_academy_traits(prospect)
+	data.players.append(prospect)
+	data.prospects.append(id)
+
+func assign_academy_traits(p:Dictionary):
+	if not p.has("academy_trait"):
+		p["academy_trait"]=ACADEMY_TRAITS[rng.randi_range(0,ACADEMY_TRAITS.size()-1)]
+	if not p.has("scout_error"):
+		p["scout_error"]=rng.randi_range(-5,5)
+
+func potential_rating(id:int)->int:
+	var p:Dictionary=player(id)
+	if not p.has("potential"): return -1
+	var total:float=0.0
+	for cap in p.potential: total+=float(cap)
+	return clampi(roundi(total/11.0)+int(p.get("scout_error",0)),ceili(average(id)),100)
+
+func academy_growth(id:int)->float:
+	var p:Dictionary=player(id)
+	match str(p.get("academy_trait","")):
+		"dedicated": return 1.65
+		"natural": return 1.45
+		"late_bloomer": return 0.75 if age(id)<21 else 1.85
+		"inconsistent": return 1.6 if rng.randf()<0.45 else 0.55
+		"complacent": return 0.55
+		"pressure_prone": return 0.85
+	return 1.0
+
+func academy_event_form(p:Dictionary,major:bool)->float:
+	match str(p.get("academy_trait","")):
+		"dedicated": return 2.0
+		"natural": return 3.0
+		"inconsistent": return rng.randfn(0.0,7.0)
+		"complacent": return -2.0
+		"pressure_prone": return -7.0 if major else -1.0
+	return 0.0
+
+func migrate_academy():
+	if int(data.get("academy_version",0))>=1: return
+	data["academy_version"]=1
+	# Existing signed players keep their exact abilities and established ceilings.
+	for p in data.players:
+		if p.has("potential"): assign_academy_traits(p)
+	for raw_id in data.prospects:
+		var id:int=int(raw_id)
+		var p:Dictionary=player(id)
+		if bool(p.pro): continue
+		var total:int=0
+		for rating in p.skills: total+=int(rating)
+		var index:int=0
+		while total<660:
+			if int(p.skills[index])<100:
+				p.skills[index]=int(p.skills[index])+1
+				total+=1
+				if p.has("potential"): p.potential[index]=maxi(int(p.potential[index]),int(p.skills[index]))
+			index=(index+1)%11
+	if not data.prospects.is_empty() and year()!=int(data.blocked_intake_year):
+		while data.prospects.size()<INTAKE_SIZE:
+			add_academy_prospect()
+		note("Academy expanded: six scouting options and a minimum 60 OVR for unsigned prospects.")
 
 func average(id:int)->float:
 	var sum=0.0
@@ -218,7 +301,7 @@ func offer(id:int,years:int,annual:int,commission:int)->String:
 		data.signings=int(data.signings)+1
 		if int(data.signings)>=2:
 			data.blocked_intake_year=year()+1
-			note("Both prospects signed. Next season’s intake is forfeited.")
+			note("Both academy signing slots used. Next season’s intake is forfeited.")
 	start_auto_training(id)
 	note(p.name+" signs a %d-year representation deal." % years)
 	save_career()
@@ -298,6 +381,7 @@ func migrate():
 	normalize_saved_ids()
 	if not data.has("renewal_offers"): data["renewal_offers"]={}
 	if int(data.get("systems_version",0))>=2:
+		migrate_academy()
 		generate_renewals()
 		return
 	data["systems_version"]=2
@@ -309,14 +393,8 @@ func migrate():
 	data["sponsor_next"]={}
 	data["sponsor_income"]={}
 	data["sparring"]={}
-	# Preserve existing signings and progress; trim only unsigned academy options.
-	var shortlist:Array=[]
-	for id in data.prospects:
-		if data.contracts.has(str(id)): shortlist.append(int(id))
-	for id in data.prospects:
-		if shortlist.size()>=2: break
-		if not shortlist.has(int(id)): shortlist.append(int(id))
-	data.prospects=shortlist
+	# Preserve the existing shortlist and expand it without deleting players.
+	migrate_academy()
 	for id in signed_ids():
 		var old:Dictionary=data.training.get(str(id),{})
 		start_auto_training(id,int(old.get("skill",-1)))
@@ -401,7 +479,8 @@ func finish_training():
 		var i=int(t.skill)
 		var old=int(p.skills[i])
 		var cap=cap_for(id,i)
-		var chance=clampf((0.93-old*0.0065)*float(p.focus),0.08,0.9)
+		var growth:float=academy_growth(id)
+		var chance=clampf((0.93-old*0.0065)*float(p.focus)*growth,0.08,0.95)
 		var partner=int(data.sparring.get(key,-1))
 		if partner>=0:
 			var available=data.contracts.has(str(partner)) or int(data.cash)>=500
@@ -409,7 +488,13 @@ func finish_training():
 				if not data.contracts.has(str(partner)): transaction(-500,"Veteran sparring: "+player(partner).name+" / "+p.name)
 				chance=clampf(chance+0.08+maxf(0.0,float(player(partner).skills[i])-old)*0.004,0.08,0.97)
 		transaction(-1500,"Continuous coaching: "+p.name)
-		var gain=1 if rng.randf()<chance else 0
+		var gain:int=0
+		if rng.randf()<chance:
+			gain=1
+			if p.has("academy_trait"):
+				# Young prospects can make meaningful progress within a playing career.
+				if age(id)<=27: gain+=1
+				if growth>1.3 and rng.randf()<0.6: gain+=1
 		p.skills[i]=mini(int(t.target),mini(cap,old+gain))
 		if p.skills[i]>old: note("%s: %s %d → %d" % [p.name,SKILLS[i],old,p.skills[i]])
 		if int(p.skills[i])>=int(t.target):
@@ -616,7 +701,7 @@ func prepare_event():
 	data.event={"info":e,"draw":draw,"round":r,"played":{},"forms":{}}
 	for id in ids:
 		var p=player(id)
-		data.event.forms[str(id)]=rng.randfn(0.0,5.0*float(p.volatility))+(float(p.focus)-1.0)*5.0
+		data.event.forms[str(id)]=rng.randfn(0.0,5.0*float(p.volatility))+(float(p.focus)-1.0)*5.0+academy_event_form(p,bool(e.get("major",false)))
 		if rng.randf()<0.025: data.event.forms[str(id)]+=rng.randf_range(12.0,24.0)
 		if rng.randf()<0.025: data.event.forms[str(id)]-=rng.randf_range(12.0,24.0)
 

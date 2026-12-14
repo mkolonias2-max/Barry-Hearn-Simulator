@@ -10,8 +10,9 @@ func run():
 	var s=root.get_node("Promoter")
 	s.rng.seed=1234
 	s.new_career("Test")
-	check(s.data.players.size()==130,"Real roster and exactly two prospects")
-	check(s.data.prospects.size()==2,"Two-player intake")
+	check(s.data.players.size()==134,"Real roster and six prospects")
+	check(s.data.prospects.size()==6,"Six-player intake")
+	verify_academy(s)
 	check(s.data.cash==1000000,"Fresh opening balance")
 	check(s.data.opportunities.is_empty(),"No forced opening business action")
 	var id=int(s.data.prospects[0])
@@ -96,7 +97,7 @@ func run():
 	check(s.data.prospects.is_empty() and s.sign_limit()==0,"No intake next season")
 	s.data.turn=53
 	s.intake()
-	check(s.data.prospects.size()==2 and s.sign_limit()==2,"Intake resumes following year")
+	check(s.data.prospects.size()==6 and s.sign_limit()==2,"Intake resumes following year")
 	# Extension terms are player-initiated; old deal remains until expiry.
 	s.data.contracts[str(id)].end=int(s.data.turn)+2
 	s.generate_renewals()
@@ -136,6 +137,37 @@ func run():
 	verify_resumed_match(s)
 	if failures==0: print("Promoter checks passed")
 	quit(0 if failures==0 else 1)
+
+func verify_academy(s):
+	var saved:Dictionary=s.data.duplicate(true)
+	var saved_rng:int=s.rng.state
+	var elite:int=0
+	for sample in range(60):
+		s.intake()
+		check(s.data.prospects.size()==6,"Six prospects every eligible intake")
+		for raw_id in s.data.prospects:
+			var id:int=int(raw_id)
+			var p:Dictionary=s.player(id)
+			var ovr:float=s.average(id)
+			check(ovr>=60.0,"Minimum 60 actual overall")
+			if ovr>=75.0: elite+=1
+			check(s.potential_rating(id)>=ceili(ovr) and s.potential_rating(id)<=100,"Valid visible potential")
+			check(p.has("academy_trait"),"Persistent hidden trait")
+			for i in range(11): check(int(p.potential[i])>=int(p.skills[i]),"Ceiling never below current skill")
+	check(elite>0 and elite<100,"Occasional elite recruits, not every player")
+	s.data=saved.duplicate(true)
+	s.rng.state=saved_rng
+	s.data.erase("academy_version")
+	s.data.prospects=s.data.prospects.slice(0,2)
+	var legacy_id:int=int(s.data.prospects[0])
+	s.player(legacy_id).skills=[50,50,50,50,50,50,50,50,50,50,50]
+	s.migrate()
+	check(s.data.prospects.size()==6 and s.average(legacy_id)>=60.0,"Existing unsigned shortlist expands and upgrades")
+	var count:int=s.data.players.size()
+	s.migrate()
+	check(s.data.players.size()==count,"Migration is idempotent")
+	s.data=saved
+	s.rng.state=saved_rng
 
 func find_button(node:Node,caption:String)->Button:
 	if node is Button and node.text==caption: return node

@@ -275,14 +275,16 @@ func player_row(parent:Control,id:int,subtitle:String):
 	muted(left,subtitle)
 	var right=column(h)
 	text(right,"%.0f OVR" % Promoter.average(id),24,MINT)
+	var potential:int=Promoter.potential_rating(id)
+	if potential>=0: text(right,"~%d POT" % potential,20,GOLD)
 	button(right,"Profile  ›",func(): selected_player=id; show_page("Player"))
 
 func scouting():
 	var p=card(body)
 	title(p,"Annual youth intake")
-	muted(p,"Scouting has narrowed the field to two prospects. Sign either, or both and forfeit next season’s intake.")
+	muted(p,"Six academy prospects. Sign up to two; using both signing slots forfeits next season’s intake. POT is a scouting estimate, not a guarantee of growth.")
 	text(p,"%d / %d signed" % [Promoter.data.signings,Promoter.sign_limit()],21,GOLD)
-	if Promoter.sign_limit()==0: text(p,"No signings this year — both prospects signed last season.",22,GOLD)
+	if Promoter.sign_limit()==0: text(p,"No signings this year — both signing slots used last season.",22,GOLD)
 	elif int(Promoter.data.blocked_intake_year)==Promoter.year()+1: text(p,"Next season’s intake is forfeited.",20,GOLD)
 	for id in Promoter.data.prospects:
 		var a=Promoter.player(id)
@@ -368,7 +370,9 @@ func player_detail():
 		grow(bar)
 		h.add_child(bar)
 		text(h,str(int(p.skills[i])),17,INK)
-	if p.has("potential"): muted(a,"Scouting assessment: development ceiling varies by skill; character is revealed through results.")
+	if p.has("potential"):
+		text(a,"Estimated potential: %d / 100" % Promoter.potential_rating(id),21,GOLD)
+		muted(a,"Scouting estimate, not a guarantee. Work ethic, consistency and temperament are revealed through development and results.")
 	title(b,"Representation contract")
 	var signed=Promoter.data.contracts.has(str(id))
 	var c:Dictionary=Promoter.data.contracts.get(str(id),{})
