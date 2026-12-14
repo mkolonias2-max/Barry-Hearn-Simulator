@@ -806,7 +806,7 @@ func match_skills(id:int)->Array:
 	return result
 
 # Additive counters use raw numerators and denominators, never averaged percentages.
-const STAT_KEYS=["shots","pot_attempts","pot_success","balls_potted","safety_attempts","safety_success","escape_attempts","escape_success","snookers_laid","fouls","foul_points","breaks","break_points","fifties","centuries","maximums","frames_measured","frames_won","frames_lost","matches_won","matches_lost"]
+const STAT_KEYS=["shots","model_shots","long_attempts","long_pots","pot_attempts","pot_success","balls_potted","safety_attempts","safety_success","escape_attempts","escape_success","snookers_laid","fouls","foul_points","breaks","break_points","fifties","centuries","maximums","frames_measured","frames_won","frames_lost","matches_won","matches_lost"]
 
 func merge_match_stats(a:Dictionary,b:Dictionary)->Dictionary:
 	var result:Dictionary={}
