@@ -13,6 +13,7 @@ func run():
 	check(s.data.players.size()==134,"Real roster and six prospects")
 	check(s.data.prospects.size()==6,"Six-player intake")
 	verify_academy(s)
+	verify_trainers(s)
 	check(s.data.cash==1000000,"Fresh opening balance")
 	check(s.data.opportunities.is_empty(),"No forced opening business action")
 	var id=int(s.data.prospects[0])
@@ -44,11 +45,13 @@ func run():
 	var t=s.data.training[str(id)]
 	var skill=int(t.skill)
 	var initial=int(t.baseline)
-	for tick in range(120):
+	var milestone:int=int(t.target)
+	for tick in range(600):
 		if bool(t.review): break
 		s.finish_training()
-	check(bool(t.review),"Automatic five-point review")
-	check(int(s.player(id).skills[skill])==mini(initial+5,s.cap_for(id,skill)),"No overshoot at milestone")
+	check(bool(t.review),"Automatic trainer-specific review")
+	check(milestone==mini(initial+s.trainer_target(id),s.cap_for(id,skill)),"Trainer-specific milestone")
+	check(int(s.player(id).skills[skill])==milestone,"No overshoot at milestone")
 	check(not s.advance(),"Review blocks advance")
 	for key in s.data.training.keys():
 		var plan=s.data.training[key]
@@ -137,6 +140,36 @@ func run():
 	verify_resumed_match(s)
 	if failures==0: print("Promoter checks passed")
 	quit(0 if failures==0 else 1)
+
+func verify_trainers(s):
+	var saved:Dictionary=s.data.duplicate(true)
+	var saved_rng:int=s.rng.state
+	var id:int=int(s.data.prospects[0])
+	var p:Dictionary=s.player(id)
+	p["trainer_grade"]="exceptional"
+	check(s.trainer_label(id)=="Exceptional trainer" and s.trainer_target(id)==10,"Exceptional classification and double milestone")
+	var exceptional_total:int=0
+	var burst:bool=false
+	for i in range(300):
+		var gain:int=s.training_gain(id,0.5,1.0)
+		exceptional_total+=gain
+		if gain>=5: burst=true
+	check(burst,"Exceptional trainers have breakthrough fortnights")
+	p["trainer_grade"]="poor"
+	check(s.trainer_label(id)=="Poor trainer" and s.trainer_target(id)==5,"Poor classification and normal milestone")
+	var poor_total:int=0
+	for i in range(300):
+		var gain:int=s.training_gain(id,0.5,1.0)
+		check(gain<=1,"Poor trainer gains at most one point")
+		poor_total+=gain
+	p["trainer_grade"]="average"
+	var average_total:int=0
+	for i in range(300): average_total+=s.training_gain(id,0.5,1.0)
+	check(poor_total<average_total and average_total<exceptional_total,"Trainer grades materially change growth")
+	for candidate in s.data.players:
+		check(candidate.has("trainer_grade"),"Trainer classification exists on every player")
+	s.data=saved
+	s.rng.state=saved_rng
 
 func verify_academy(s):
 	var saved:Dictionary=s.data.duplicate(true)

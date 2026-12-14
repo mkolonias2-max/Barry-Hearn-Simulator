@@ -164,6 +164,7 @@ func add_academy_prospect():
 	var name:String=first[rng.randi_range(0,first.size()-1)]+" "+last[rng.randi_range(0,last.size()-1)]
 	var prospect:Dictionary={"id":id,"name":name,"age":rng.randi_range(16,19),"intake_year":year(),"skills":skill,"potential":potential,"focus":rng.randf_range(0.85,1.15),"volatility":rng.randf_range(0.85,1.25),"pro":false}
 	assign_academy_traits(prospect)
+	assign_trainer_grade(prospect)
 	data.players.append(prospect)
 	data.prospects.append(id)
 
@@ -172,6 +173,50 @@ func assign_academy_traits(p:Dictionary):
 		p["academy_trait"]=ACADEMY_TRAITS[rng.randi_range(0,ACADEMY_TRAITS.size()-1)]
 	if not p.has("scout_error"):
 		p["scout_error"]=rng.randi_range(-5,5)
+
+func assign_trainer_grade(p:Dictionary):
+	if p.has("trainer_grade"): return
+	var roll:float=rng.randf()
+	p["trainer_grade"]="exceptional" if roll<0.15 else ("poor" if roll<0.35 else "average")
+
+func trainer_label(id:int)->String:
+	match str(player(id).get("trainer_grade","average")):
+		"exceptional": return "Exceptional trainer"
+		"poor": return "Poor trainer"
+	return "Average trainer"
+
+func trainer_target(id:int)->int:
+	return 10 if str(player(id).get("trainer_grade","average"))=="exceptional" else 5
+
+func migrate_trainers():
+	for p in data.players: assign_trainer_grade(p)
+	if int(data.get("trainer_version",0))>=1: return
+	data["trainer_version"]=1
+	# Keep the focus, earned improvements and any review already awaiting a decision.
+	for key in data.training:
+		var plan:Dictionary=data.training[key]
+		var id:int=int(key)
+		if bool(plan.get("review",false)): continue
+		var skill:int=int(plan.skill)
+		if trainer_target(id)==10:
+			plan.target=maxi(int(plan.target),mini(int(plan.baseline)+10,cap_for(id,skill)))
+
+func training_gain(id:int,chance:float,growth:float)->int:
+	var p:Dictionary=player(id)
+	match str(p.get("trainer_grade","average")):
+		"poor":
+			return 1 if rng.randf()<clampf(chance*0.35,0.04,0.32) else 0
+		"exceptional":
+			if rng.randf()>=clampf(chance*1.65,0.20,0.98): return 0
+			# Breakthrough fortnights can complete an entire ten-point focus.
+			if rng.randf()<0.20: return rng.randi_range(5,10)
+			return rng.randi_range(2,5)
+	if rng.randf()>=chance: return 0
+	var gain:int=1
+	if p.has("academy_trait"):
+		if age(id)<=27: gain+=1
+		if growth>1.3 and rng.randf()<0.6: gain+=1
+	return gain
 
 func potential_rating(id:int)->int:
 	var p:Dictionary=player(id)
@@ -382,6 +427,7 @@ func migrate():
 	if not data.has("renewal_offers"): data["renewal_offers"]={}
 	if int(data.get("systems_version",0))>=2:
 		migrate_academy()
+		migrate_trainers()
 		generate_renewals()
 		return
 	data["systems_version"]=2
@@ -395,6 +441,7 @@ func migrate():
 	data["sparring"]={}
 	# Preserve the existing shortlist and expand it without deleting players.
 	migrate_academy()
+	migrate_trainers()
 	for id in signed_ids():
 		var old:Dictionary=data.training.get(str(id),{})
 		start_auto_training(id,int(old.get("skill",-1)))
@@ -419,7 +466,7 @@ func start_auto_training(id:int,skill:int=-1):
 		data.training.erase(str(id))
 		return
 	var current=int(player(id).skills[skill])
-	data.training[str(id)]={"skill":skill,"baseline":current,"target":mini(current+5,cap_for(id,skill)),"review":false}
+	data.training[str(id)]={"skill":skill,"baseline":current,"target":mini(current+trainer_target(id),cap_for(id,skill)),"review":false}
 
 func needs_review()->bool:
 	for t in data.training.values():
@@ -488,13 +535,7 @@ func finish_training():
 				if not data.contracts.has(str(partner)): transaction(-500,"Veteran sparring: "+player(partner).name+" / "+p.name)
 				chance=clampf(chance+0.08+maxf(0.0,float(player(partner).skills[i])-old)*0.004,0.08,0.97)
 		transaction(-1500,"Continuous coaching: "+p.name)
-		var gain:int=0
-		if rng.randf()<chance:
-			gain=1
-			if p.has("academy_trait"):
-				# Young prospects can make meaningful progress within a playing career.
-				if age(id)<=27: gain+=1
-				if growth>1.3 and rng.randf()<0.6: gain+=1
+		var gain:int=training_gain(id,chance,growth)
 		p.skills[i]=mini(int(t.target),mini(cap,old+gain))
 		if p.skills[i]>old: note("%s: %s %d → %d" % [p.name,SKILLS[i],old,p.skills[i]])
 		if int(p.skills[i])>=int(t.target):

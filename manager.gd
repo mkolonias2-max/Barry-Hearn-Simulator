@@ -266,6 +266,11 @@ func overview():
 		title(match_card,"Match in progress")
 		button(match_card,"Resume 3D match",func(): Promoter.match_requested=true; get_tree().change_scene_to_file("res://Main.tscn"),true)
 
+func trainer_tag(parent:Control,id:int):
+	var tag:String=Promoter.trainer_label(id)
+	var tint:Color=MINT if tag=="Exceptional trainer" else (GOLD if tag=="Poor trainer" else MUTED)
+	text(parent,tag,17,tint)
+
 func player_row(parent:Control,id:int,subtitle:String):
 	var p=card(parent)
 	var h=row(p)
@@ -273,6 +278,7 @@ func player_row(parent:Control,id:int,subtitle:String):
 	grow(left)
 	text(left,Promoter.player(id).name,23)
 	muted(left,subtitle)
+	trainer_tag(left,id)
 	var right=column(h)
 	text(right,"%.0f OVR" % Promoter.average(id),24,MINT)
 	var potential:int=Promoter.potential_rating(id)
@@ -357,6 +363,7 @@ func player_detail():
 	var a=card(split)
 	var b=card(split)
 	title(a,p.name)
+	trainer_tag(a,id)
 	muted(a,"Age %d  •  %s  •  Overall %.1f" % [Promoter.age(id),"World #%d" % Promoter.rank_of(id) if p.pro else "Academy prospect",Promoter.average(id)])
 	for i in range(11):
 		var h=row(a)
@@ -438,6 +445,7 @@ func spin(parent:Control,label:String,min_value:int,max_value:int,step:int,value
 	return s
 
 func training_control(p:Control,id:int):
+	trainer_tag(p,id)
 	var key=str(id)
 	if not Promoter.data.training.has(key):
 		muted(p,"All available development ceilings reached.")
@@ -469,7 +477,7 @@ func training_control(p:Control,id:int):
 		h.add_child(select)
 		var change=button(h,"Change focus",func(): status=Promoter.review_training(id,choices[select.selected]); show_page(page))
 		change.disabled=choices.is_empty()
-	else: muted(p,"Automatic coaching continues until +5 points or the development ceiling.")
+	else: muted(p,"Automatic coaching continues until +%d points or the development ceiling." % (int(t.target)-int(t.baseline)))
 	var partner=int(Promoter.data.sparring.get(key,-1))
 	muted(p,"Sparring partner: "+("None" if partner<0 else Promoter.player(partner).name))
 	var options=OptionButton.new()
@@ -487,7 +495,7 @@ func training_control(p:Control,id:int):
 func development():
 	var p=card(body)
 	title(p,"Coaching centre")
-	muted(p,"All represented players train automatically. Coaching costs £1,500 per fortnight per active player. Review each five-point improvement; arrange sparring to accelerate development.")
+	muted(p,"All represented players train automatically. Coaching costs £1,500 per fortnight per active player. Review each completed focus: usually +5 points, or +10 for exceptional trainers. Arrange sparring to accelerate development.")
 	if Promoter.signed_ids().is_empty(): muted(p,"Sign a player to begin their coaching programme.")
 	var ids=Promoter.signed_ids()
 	ids.sort_custom(func(a,b): return bool(Promoter.data.training.get(str(a),{}).get("review",false)) and not bool(Promoter.data.training.get(str(b),{}).get("review",false)))
