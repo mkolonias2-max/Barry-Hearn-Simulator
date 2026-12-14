@@ -255,6 +255,7 @@ func verify_resumed_match(s):
 	check(match_scene.between_frames and match_scene.frames==[2,1],"Resumed match automatically concedes at four snookers")
 	check(not match_scene.shot_in_progress,"Conceded frame does not play another shot")
 	verify_referee(match_scene)
+	verify_instant_frame(s,match_scene)
 	root.remove_child(match_scene)
 	match_scene.free()
 
@@ -302,3 +303,27 @@ func verify_referee(m):
 	m.sim.sunk.assign([6])
 	m.resolve_shot()
 	check(m.scores==[2,0] and m.phase==2 and m.sim.balls[6].live,"Free ball scores ball-on value and is respotted; actual yellow remains on")
+
+func verify_instant_frame(s,m):
+	m.target_frames=int((s.best_of()+1)/2)
+	m.frames=[0,0]
+	m.high_break=[68,33]
+	m.begin_frame()
+	m.request_instant_frame()
+	check(m.frames[0]+m.frames[1]==1 and m.between_frames and not m.match_over,"Instant frame skips exactly one frame")
+	check(m.high_break==[68,33],"Instant frame preserves earned breaks")
+	check(s.can_play() and s.data.match_snapshot.get("skipped_frame_winner",-1)>=0,"Instant frame checkpoint persists")
+	m.restore_match(s.data.match_snapshot)
+	check(m.frames[0]+m.frames[1]==1 and m.skipped_frame_winner>=0,"Simulated frame survives reload")
+	m.request_instant_frame()
+	check(m.frames[0]+m.frames[1]==2 and not m.match_over,"Instant next frame does not skip extra frames")
+	m.next_shot()
+	check(not m.between_frames and m.frames[0]+m.frames[1]==2,"Normal play resumes after frame simulation")
+	var fixture_key:String=str(s.data.fixture.key)
+	while not m.match_over:
+		m.request_instant_frame()
+	check(maxi(int(m.frames[0]),int(m.frames[1]))==m.target_frames,"Instant frame ends match at winning target")
+	check(not s.can_play() and s.data.event.played.has(fixture_key),"Deciding simulated frame records career result")
+	var final_frames:Array=m.frames.duplicate()
+	m.request_instant_frame()
+	check(m.frames==final_frames,"Completed match cannot award extra frames")
