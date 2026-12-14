@@ -14,6 +14,7 @@ func run():
 	check(s.data.prospects.size()==6,"Six-player intake")
 	verify_academy(s)
 	verify_trainers(s)
+	verify_intake_reroll(s)
 	check(s.data.cash==1000000,"Fresh opening balance")
 	check(s.data.opportunities.is_empty(),"No forced opening business action")
 	var id=int(s.data.prospects[0])
@@ -140,6 +141,40 @@ func run():
 	verify_resumed_match(s)
 	if failures==0: print("Promoter checks passed")
 	quit(0 if failures==0 else 1)
+
+func verify_intake_reroll(s):
+	var saved:Dictionary=s.data.duplicate(true)
+	var saved_rng:int=s.rng.state
+	var original:Array=s.data.prospects.duplicate()
+	check(s.intake_rerolls_left()==1 and s.intake_reroll_block_reason().is_empty(),"First intake has one available reroll")
+	var scout_ui=load("res://Manager.tscn").instantiate()
+	root.add_child(scout_ui)
+	scout_ui.show_page("Scouting")
+	var reroll_button=find_button(scout_ui,"Reroll all prospects (1/1)")
+	check(reroll_button!=null and not reroll_button.disabled,"Reroll button enabled")
+	root.remove_child(scout_ui)
+	scout_ui.free()
+	var cash:int=int(s.data.cash)
+	check(s.reroll_intake().begins_with("Youth intake rerolled"),"Reroll succeeds")
+	check(s.data.prospects.size()==6 and s.intake_rerolls_left()==0,"Six replacements and no rerolls left")
+	check(int(s.data.cash)==cash and int(s.data.signings)==0,"Reroll free and does not use signing slots")
+	for raw_id in original:
+		check(not s.is_shortlisted(int(raw_id)) and not s.signing_block_reason(int(raw_id)).is_empty(),"Discarded prospect cannot be signed")
+	for raw_id in s.data.prospects:
+		check(s.average(int(raw_id))>=60.0,"Rerolled prospect obeys minimum OVR")
+	var replacement:Array=s.data.prospects.duplicate()
+	s.reroll_intake()
+	check(s.data.prospects==replacement,"Second reroll cannot change shortlist")
+	s.load_slot(int(s.slot))
+	check(s.intake_rerolls_left()==0 and s.data.prospects==replacement,"Reroll usage survives save reload")
+	s.data.turn=27
+	s.intake()
+	check(s.intake_rerolls_left()==1,"Next eligible intake restores reroll")
+	s.data.signings=1
+	check(not s.intake_reroll_block_reason().is_empty(),"Cannot reroll after signing")
+	s.data=saved
+	s.rng.state=saved_rng
+	s.save_career()
 
 func verify_trainers(s):
 	var saved:Dictionary=s.data.duplicate(true)

@@ -290,6 +290,10 @@ func scouting():
 	title(p,"Annual youth intake")
 	muted(p,"Six academy prospects. Sign up to two; using both signing slots forfeits next season’s intake. POT is a scouting estimate, not a guarantee of growth.")
 	text(p,"%d / %d signed" % [Promoter.data.signings,Promoter.sign_limit()],21,GOLD)
+	var reroll=button(p,"Reroll all prospects (%d/1)" % Promoter.intake_rerolls_left(),confirm_intake_reroll,true)
+	var reroll_blocker:String=Promoter.intake_reroll_block_reason()
+	reroll.disabled=not reroll_blocker.is_empty()
+	muted(p,"One free full-shortlist reroll per eligible season. Use before signing; discarded players cannot be recovered." if reroll_blocker.is_empty() else reroll_blocker)
 	if Promoter.sign_limit()==0: text(p,"No signings this year — both signing slots used last season.",22,GOLD)
 	elif int(Promoter.data.blocked_intake_year)==Promoter.year()+1: text(p,"Next season’s intake is forfeited.",20,GOLD)
 	for id in Promoter.data.prospects:
@@ -297,6 +301,16 @@ func scouting():
 		var signed=Promoter.data.contracts.has(str(int(id)))
 		var blocker=Promoter.signing_block_reason(int(id))
 		player_row(body,int(id),"Age %d  •  %s" % [Promoter.age(int(id)),"Signed" if signed else ("Available for an offer" if blocker.is_empty() else blocker)])
+
+func confirm_intake_reroll():
+	if not Promoter.intake_reroll_block_reason().is_empty(): return
+	var dialog=ConfirmationDialog.new()
+	dialog.title="Reroll all six prospects?"
+	dialog.dialog_text="This permanently discards the entire current shortlist and generates six new prospects. You have only one reroll this season."
+	dialog.confirmed.connect(func(): status=Promoter.reroll_intake(); show_page("Scouting"))
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered(Vector2i(640,240))
 
 func stable():
 	var p=card(body)

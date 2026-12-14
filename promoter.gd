@@ -132,6 +132,29 @@ func intake():
 		add_academy_prospect()
 	note("Annual intake: %d prospects shortlisted, with two representation slots available." % INTAKE_SIZE)
 
+func intake_rerolls_left()->int:
+	if sign_limit()==0 or data.prospects.is_empty(): return 0
+	return 0 if int(data.get("intake_reroll_year",0))==year() else 1
+
+func intake_reroll_block_reason()->String:
+	if sign_limit()==0 or data.prospects.is_empty(): return "No active academy intake."
+	if intake_rerolls_left()==0: return "This year's reroll has been used."
+	if int(data.signings)>0: return "Reroll the entire shortlist before signing any prospect."
+	for raw_id in data.prospects:
+		if bool(player(int(raw_id)).pro): return "Reroll unavailable after signing a prospect."
+	return ""
+
+func reroll_intake()->String:
+	var blocker:String=intake_reroll_block_reason()
+	if not blocker.is_empty(): return blocker
+	# Keep historical player IDs stable. Discarded unsigned players are no longer eligible.
+	data.prospects=[]
+	data["intake_reroll_year"]=year()
+	for i in range(INTAKE_SIZE): add_academy_prospect()
+	note("Academy reroll used: six new prospects shortlisted. Original shortlist discarded.")
+	save_career()
+	return "Youth intake rerolled. Six new prospects available."
+
 func add_academy_prospect():
 	var first=["Ethan","Luca","Oliver","Rhys","Leo","Noah","Sam","Dylan","Alex","Finlay","Hugo","Kai"]
 	var last=["Pike","Mercer","Voss","Bennett","Keane","Rowe","Hart","Maddox","Vale","Cole","Nolan","West"]
