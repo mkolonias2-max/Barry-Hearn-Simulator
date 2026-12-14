@@ -489,7 +489,8 @@ func development():
 	ids.sort_custom(func(a,b): return bool(Promoter.data.training.get(str(a),{}).get("review",false)) and not bool(Promoter.data.training.get(str(b),{}).get("review",false)))
 	for id in ids:
 		var t=card(body)
-		title(t,Promoter.player(id).name)
+		var profile_button=button(t,Promoter.player(id).name+"  •  Profile  ›",func(): selected_player=id; show_page("Player"))
+		profile_button.alignment=HORIZONTAL_ALIGNMENT_LEFT
 		training_control(t,id)
 
 func business():

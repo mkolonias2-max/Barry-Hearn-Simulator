@@ -65,6 +65,8 @@ var career_skills: Array = []
 var previous_snapshot: Dictionary = {}
 var career_names = ["You","Opponent"]
 var return_button: Button
+var instant_button: Button
+var instant_pending = false
 
 func _ready():
 	if OS.has_feature("mobile"):
@@ -187,6 +189,7 @@ func make_ui():
 	speed_select = option(controls,["1x","2x","4x","8x","16x","32x"],2)
 	speed_select.item_selected.connect(func(i): speed = float([1,2,4,8,16,32][i]))
 	camera_button = button(controls,"Broadcast",update_camera)
+	instant_button = button(controls,"Instant result",request_instant_result)
 	skill_label = label(col,"",15)
 	skill_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
@@ -199,6 +202,8 @@ func start_match():
 	frames = [0,0]
 	high_break = [0,0]
 	match_over = false
+	instant_pending = false
+	instant_button.text = "Instant result"
 	automatic = false
 	mode_button.text = "Play"
 	messages.clear()
@@ -247,7 +252,10 @@ func sync_meshes():
 func update_score():
 	score_label.text = "%s  %d   [%d – %d]   %d  %s" % [who(0),scores[0],frames[0],frames[1],scores[1],who(1)]
 	var target = "colour" if phase==0 else BALL_NAMES[phase]
-	status_label.text = "Best of %d   •   %s   •   %s on   •   Break %d   •   %d reds" % [target_frames*2-1,who(active),target,current_break,sim.reds()]
+	status_label.text = "Best of %d  •  First to %d  •  Frames needed: %d / %d  •  %s  •  %s on  •  Break %d  •  %d reds" % [target_frames*2-1,target_frames,maxi(0,target_frames-frames[0]),maxi(0,target_frames-frames[1]),who(active),target,current_break,sim.reds()]
+	if match_over:
+		score_label.text = "%s   %d – %d   %s" % [who(0),frames[0],frames[1],who(1)]
+		status_label.text = "FINAL RESULT  •  Best of %d  •  First to %d  •  %s wins" % [target_frames*2-1,target_frames,who(0 if frames[0]>=target_frames else 1)]
 	skill_label.text = "%s vs %s   |   Highest breaks %d / %d" % [who(0) if career_match else NAMES[selected[0]],who(1) if career_match else NAMES[selected[1]],high_break[0],high_break[1]]
 	if not between_frames and not match_over:
 		var remaining=sim.points_remaining(phase)
@@ -261,12 +269,54 @@ func update_score():
 	if free_ball_available: snooker_label.text+="  •  FREE BALL"
 	if miss_warning: snooker_label.text+="  •  FINAL MISS WARNING"
 	skill_label.text+="   |   Engine r"+ENGINE_REVISION
-	shot_button.disabled = shot_in_progress or match_over
+	instant_button.disabled = match_over or instant_pending
+	mode_button.disabled = match_over or instant_pending
+	shot_button.disabled = shot_in_progress or match_over or instant_pending
 	safety_button.disabled = career_match or shot_in_progress or between_frames or match_over or active!=0
-	if career_match: return_button.disabled=shot_in_progress
+	if career_match: return_button.disabled=shot_in_progress or instant_pending
+
+func request_instant_result():
+	if match_over or instant_pending: return
+	instant_pending = true
+	automatic = false
+	mode_button.text = "Play"
+	if shot_in_progress:
+		instant_button.text = "Finishing shot…"
+		update_score()
+		return
+	instant_result()
+
+func instant_result():
+	if match_over: return
+	# Use the same skill/form weighting as the promoter fast-match engine.
+	var diff:float = 0.0
+	if career_match:
+		var a:int = int(Promoter.data.fixture.a)
+		var b:int = int(Promoter.data.fixture.b)
+		var forms:Dictionary = Promoter.data.event.forms
+		diff = Promoter.average(a)-Promoter.average(b)+float(forms.get(str(a),0))-float(forms.get(str(b),0))
+	else:
+		for i in range(11): diff += (float(SKILLS[selected[0]][i])-float(SKILLS[selected[1]][i]))*5.0/11.0
+	var chance:float = clampf(0.5+diff*0.012,0.14,0.86)
+	# Keep every completed frame; the live frame is weighted by its score and remaining points.
+	if not between_frames and (shot_count>0 or scores[0]!=scores[1]):
+		var remaining:int = maxi(1,sim.points_remaining(phase))
+		var margin:float = float(scores[0]-scores[1])/float(remaining)
+		var live_chance:float = clampf(chance+margin*0.48,0.02,0.98)
+		if margin>1.0: live_chance=maxf(live_chance,0.95)
+		elif margin< -1.0: live_chance=minf(live_chance,0.05)
+		var frame_winner:int = 0 if sim.rng.randf()<live_chance else 1
+		frames[frame_winner] += 1
+	while frames[0]<target_frames and frames[1]<target_frames:
+		var frame_winner:int = 0 if sim.rng.randf()<chance else 1
+		frames[frame_winner] += 1
+	between_frames = true
+	say("Remaining frames simulated. Recorded high breaks retained.")
+	complete_match(0 if frames[0]>=target_frames else 1)
+	update_score()
 
 func toggle_auto():
-	if match_over: return
+	if match_over or instant_pending: return
 	automatic = not automatic
 	mode_button.text = "Pause" if automatic else "Play"
 	if automatic and not shot_in_progress: delay = 0.0
@@ -340,6 +390,7 @@ func _process(delta):
 			accumulator = 0.0
 			shot_in_progress = false
 			resolve_shot()
+			if instant_pending and not match_over: instant_result()
 			checkpoint()
 			delay = 0.65
 	elif automatic and not match_over:
@@ -528,17 +579,22 @@ func finish_frame(forced_winner:int=-1):
 	frames[winner] += 1
 	say("%s wins the frame %d–%d." % [who(winner),scores[winner],scores[1-winner]])
 	between_frames = true
-	if frames[winner]>=target_frames:
-		match_over = true
-		automatic = false
-		mode_button.text = "Play"
-		say("MATCH: %s wins %d–%d." % [who(winner),frames[winner],frames[1-winner]])
-		if career_match:
-			Promoter.complete_match(winner==0,frames[0],frames[1],high_break[0])
-			return_button.disabled = false
-			return_button.text="Return to career"
+	if frames[winner]>=target_frames: complete_match(winner)
 	sync_meshes()
 	update_score()
+
+func complete_match(winner:int):
+	if match_over: return
+	match_over = true
+	instant_pending = false
+	automatic = false
+	mode_button.text = "Play"
+	instant_button.text = "Instant result"
+	say("MATCH: %s wins %d–%d." % [who(winner),frames[winner],frames[1-winner]])
+	if career_match:
+		Promoter.complete_match(winner==0,frames[0],frames[1],high_break[0])
+		return_button.disabled = false
+		return_button.text="Return to career"
 
 func checkpoint():
 	if not career_match or match_over or shot_in_progress: return
