@@ -1,0 +1,14 @@
+<application xmlns:android="http://schemas.android.com/apk/res/android">
+  <meta-data android:name="org.godotengine.plugin.v2.TableBridge"
+             android:value="com.mkolonias.snooker.TableBridge" />
+  <activity android:name="com.mkolonias.snooker.CareerActivity"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+            android:screenOrientation="sensorLandscape" android:exported="true"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|locale|layoutDirection|fontScale|touchscreen">
+    <intent-filter>
+      <action android:name="android.intent.action.MAIN" />
+      <category android:name="android.intent.category.LAUNCHER" />
+    </intent-filter>
+  </activity>
+</application>

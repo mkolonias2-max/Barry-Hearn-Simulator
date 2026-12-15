@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Unity/Assets/Editor/HostInstaller.cs" />
+    <Compile Include="../Unity/Assets/Editor/ManagementExport.cs" />
+    <Compile Include="../Unity/Assets/Core/*.cs" />
+  </ItemGroup>
+</Project>

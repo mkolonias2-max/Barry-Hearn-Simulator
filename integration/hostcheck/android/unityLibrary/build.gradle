@@ -1,0 +1,2 @@
+plugins { id 'com.android.library' }
+android { namespace 'com.unity3d.player'; compileSdk 35; defaultConfig { minSdk 26 } }

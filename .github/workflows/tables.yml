@@ -1,0 +1,102 @@
+name: Unity competition checks
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: snooker-tables-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows-export:
+    name: Test the Unity Cloud Windows pre-build hook
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Run the pre-build script from the Unity subfolder
+        working-directory: integration/Unity
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash ../cloud.sh 2>&1 | tee "$RUNNER_TEMP/league-export.log"
+          if grep -E 'Parse Error|Failed to load script|SCRIPT ERROR' "$RUNNER_TEMP/league-export.log"; then exit 1; fi
+          test -s Host/game.zip
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+      - name: Test pre-export when the cloud service skips the shell hook
+        working-directory: integration/Unity
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm Host/game.zip
+          dotnet run --project ../hostcheck/HostCheck.csproj -- .
+  table:
+    name: Referee, physics and Unity Android scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet run --project integration/hostcheck/HostCheck.csproj
+      - run: dotnet build integration/hostcheck/Runtime.csproj
+        if: success() || failure()
+  verify:
+    name: Match handoff and Android emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+          cache-disabled: true
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+      - name: Prepare the Godot runtime data
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/godotengine/godot/releases/download/4.5.1-stable/Godot_v4.5.1-stable_linux.x86_64.zip -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo install /tmp/godot/Godot_v4.5.1-stable_linux.x86_64 /usr/local/bin/godot
+          bash integration/prepare.sh
+          godot --headless --editor --import >/tmp/import.log 2>&1
+          cp -r integration/hostcheck/android "$RUNNER_TEMP/host"
+          timeout 45s godot --headless --script tests/unity_port_test.gd -- /tmp/fixture.json
+          dotnet run --project integration/hostcheck/HostCheck.csproj -- integration/Unity "$RUNNER_TEMP/host" /tmp/fixture.json /tmp/result.json
+          timeout 45s godot --headless --script tests/unity_port_test.gd -- /tmp/fixture.json /tmp/result.json
+      - name: Compile the Android host with the real Godot library
+        run: |
+          bash integration/tests/probe.sh
+          gradle --stacktrace --no-daemon -p "$RUNNER_TEMP/host" :launcher:assembleDebug
+          unzip -Z1 "$RUNNER_TEMP/host/launcher/build/outputs/apk/debug/launcher-debug.apk" > /tmp/entries
+          for name in assets/project.binary assets/.godot/uid_cache.bin assets/table_port.gdc lib/arm64-v8a/libgodot_android.so; do
+            grep -Fx "$name" /tmp/entries
+          done
+      - name: Compile the Android player scripts against the shared Unity API
+        if: success() || failure()
+        run: dotnet build integration/hostcheck/Runtime.csproj
+      - name: Allow hardware acceleration on the hosted runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify the native activity round trip in Android
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash integration/tests/emulator.sh

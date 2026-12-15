@@ -105,6 +105,15 @@ func _ready():
 		for side in range(2):
 			var id:int=int(first.id) if side==0 else int(opponent.id)
 			for scope in range(1,4): prior_statistics[side][scope-1]=Promoter.stats_for(id,scope)
+	if Engine.has_singleton("TableBridge") and (career_match):
+		var unity_session=preload("res://table_port.gd").new()
+		set_process(false)
+		set_process_unhandled_input(false)
+		if await unity_session.launch(self,Promoter,true,false):
+			get_tree().call_deferred("change_scene_to_file",unity_session.home)
+			return
+		set_process(true)
+		set_process_unhandled_input(true)
 	make_world()
 	make_ui()
 	start_match()

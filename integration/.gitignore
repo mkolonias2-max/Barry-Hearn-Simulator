@@ -1,0 +1,10 @@
+Unity/Host/game.zip
+Unity/Library/
+Unity/Temp/
+Unity/Logs/
+Unity/UserSettings/
+Unity/Build/
+Unity/Assets/CareerIcon.png
+Unity/Assets/Match/Competition.unity
+hostcheck/obj/
+hostcheck/bin/
