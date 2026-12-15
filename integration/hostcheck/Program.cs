@@ -16,7 +16,7 @@ class Program
         }
         Console.WriteLine(App.Title+" referee verified "+Standards.Verify());
         if(args.Length==0)return;
-        var options=new JsonSerializerOptions{IncludeFields=true};
+        var options=new JsonSerializerOptions{IncludeFields=true,IgnoreReadOnlyProperties=true};
         var fixture=JsonSerializer.Deserialize<Fixture>(File.ReadAllText(args[2]),options);
         if(fixture.promoter!=App.Promoter)throw new Exception("Wrong title");
         var m=new Match(fixture);

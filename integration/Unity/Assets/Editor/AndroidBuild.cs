@@ -58,6 +58,7 @@ namespace LeagueManager
             PlayerSettings.bundleVersion="1.0.0";
             PlayerSettings.Android.bundleVersionCode=101;
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android,App.Package);
+            Debug.Log($"Snooker identity {PlayerSettings.productName} {PlayerSettings.GetApplicationIdentifier(NamedBuildTarget.Android)}");
             PlayerSettings.SetIconsForTargetGroup(BuildTargetGroup.Unknown,new[]{TableInspection.Icon()});
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;

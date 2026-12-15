@@ -155,7 +155,7 @@ namespace Snooker
             {
                 if(Key(Entry(3),"Next shot",false,Aiming))StartDelivery();
             }
-            else if(Key(Entry(3),manualSide<0?"Take over":"Auto play",manualSide>=0,playing && Still))
+            else if(Key(Entry(3),manualSide<0?"Take over":"Auto play",manualSide>=0,playing && queuedAction==0 && !p.response))
             {
                 Manual(manualSide>=0?manualSide:f.promoter?p.active:0);paused=false;
             }

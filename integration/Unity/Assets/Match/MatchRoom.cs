@@ -112,7 +112,7 @@ namespace Snooker
             manualSide=manualSide==side?-1:side;
             game.ManualSide=manualSide;
             if(Aiming)Refresh();
-            if(Mine)Select(Studio.View.Cue);
+            if(Mine && Aiming)Select(Studio.View.Cue);
             else if(room.Current==Studio.View.Cue)Select(Studio.View.Television);
         }
 
@@ -250,10 +250,8 @@ namespace Snooker
                 {
                     if((gui-SpinCentre).magnitude<79)spinTouch=true;
                     else if(gui.y>=PowerBox.y-16 && gui.y<=PowerBox.yMax+20)powerTouch=true;
-                    return;
                 }
-                if(Mine&&Aiming && gui.x<169)return;
-                dragging=true;
+                else if(!Mine || !Aiming || gui.x>=169)dragging=true;
             }
             if(Input.GetMouseButton(0))
             {

@@ -28,11 +28,12 @@ namespace Snooker
             var m=new Match(f);
             Check(m.B.Count==22&&m.Reds==15&&m.Remaining==147,"rack");
             Check(!m.PlaceWhite(V2.right)&&!m.PlaceWhite(new V2(-1.28f,.19f))&&m.PlaceWhite(new V2(-1.26f,.185f)),"D");
+            m.B[7].Position=new V2(-.42f,.185f); // A clear line is required for the three-miss penalty.
             var miss=new Stroke{direction=new V2(0,1),ball=7,power=.23f};
             m.ManualSide=1;
             for(int j=0;j<3;j++)
             {
-                Play(m,miss);
+                Play(m,miss);Check(m.P.straight,"unobstructed red");
                 if(j<2)
                 {
                     Check(m.P.response&&m.P.canRestore,"foul and miss");

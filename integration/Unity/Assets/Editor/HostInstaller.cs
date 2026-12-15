@@ -24,6 +24,7 @@ namespace LeagueManager
                     "AndroidManifest.xml", "classes.dex",
                     "lib/arm64-v8a/libunity.so", "lib/arm64-v8a/libil2cpp.so", "lib/arm64-v8a/libgodot_android.so",
                     "assets/project.binary", "assets/.godot/uid_cache.bin", "assets/table_port.gdc",
+                    "assets/"+(Snooker.App.Promoter?"promoter.gdc":"career_state.gdc"),
                     "assets/real_roster.gdc", "assets/main.gdc", "assets/table_sim.gdc"
                 })
                 {
