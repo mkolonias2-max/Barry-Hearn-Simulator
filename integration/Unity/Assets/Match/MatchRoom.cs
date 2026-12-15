@@ -19,7 +19,7 @@ namespace Snooker
         readonly float[] rates={.5f,1,2,4,8};
         bool paused,safe,lines=true,leaving,place,cut=true;
         bool stats,settings,help;
-        int statsScope,statsSide;
+        int statsScope;
         Stroke aim;
         PlanarTable clip;
         BallState[] replayStart;

@@ -21,7 +21,7 @@ namespace Snooker
         public int Needed=>Max(0,(int)Ceiling((Abs(P.scores[0]-P.scores[1])-Remaining)/(double)Max(4,P.phase)));
         public string Name(int s)=>F.players[s].name;
         public static readonly string[] Names={"Colour","Red","Yellow","Green","Brown","Blue","Pink","Black"};
-        static readonly V2[] Spots={new V2(-1.28f,.19f),new V2(-1.05f,.29f),new V2(-1.05f,-.29f),new V2(-1.05f,0),
+        static readonly V2[] Spots={new V2(-1.26f,.185f),new V2(-1.05f,.29f),new V2(-1.05f,-.29f),new V2(-1.05f,0),
                                      new V2(0,0),new V2(.89f,0),new V2(1.46f,0)};
         int nominated,oldPoints;
         bool beforeHand;
@@ -31,6 +31,7 @@ namespace Snooker
             if(f.resume!=null&&f.resume.balls?.Length==22)
             {
                 P=f.resume;
+                if(P.between_frames&&!P.balls[0].live){P.balls[0].live=true;P.balls[0].Position=Spots[0];}
                 Table.Load(P.balls);
                 if(P.response && P.canRestore && P.original?.Length!=22)P.canRestore=false;
                 beforeHand=P.oldHand;

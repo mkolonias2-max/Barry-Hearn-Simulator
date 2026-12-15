@@ -47,7 +47,7 @@ namespace Snooker
         public void Rack()
         {
             Balls.Clear();
-            Add(0,-1.28f,.19f);
+            Add(0,-1.26f,.185f);
             Add(2,-1.05f,.29f);Add(3,-1.05f,-.29f);Add(4,-1.05f,0);Add(5,0,0);Add(6,.89f,0);Add(7,1.46f,0);
             for(int row=0;row<5;row++)
                 for(int col=0;col<=row;col++) Add(1,.965f+row*R*1.76f,(col-row*.5f)*R*2.02f);

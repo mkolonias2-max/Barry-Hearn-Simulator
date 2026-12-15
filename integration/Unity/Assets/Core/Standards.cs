@@ -27,7 +27,7 @@ namespace Snooker
             var f=Sample(18);
             var m=new Match(f);
             Check(m.B.Count==22&&m.Reds==15&&m.Remaining==147,"rack");
-            Check(!m.PlaceWhite(V2.right)&&m.PlaceWhite(new V2(-1.28f,.19f)),"D");
+            Check(!m.PlaceWhite(V2.right)&&!m.PlaceWhite(new V2(-1.28f,.19f))&&m.PlaceWhite(new V2(-1.26f,.185f)),"D");
             var miss=new Stroke{direction=new V2(0,1),ball=7,power=.23f};
             m.ManualSide=1;
             for(int j=0;j<3;j++)
