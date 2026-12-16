@@ -1,6 +1,7 @@
 Shader "Snooker/Ivory" {
  Properties { _Pigment("Pigment",Color)=(1,1,1,1) }
  SubShader {
+ Tags { "DisableBatching"="True" }
  Pass {
   Cull Off
   CGPROGRAM
