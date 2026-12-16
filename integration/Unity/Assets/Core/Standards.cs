@@ -63,6 +63,26 @@ namespace Snooker
             Check(m.P.frames[0]+m.P.frames[1]==1&&!m.P.finished,"instant frame");
             m.FastForward(true);
             Check(m.P.finished&&Max(m.P.frames[0],m.P.frames[1])==18&&m.P.stats[1].model_shots>0,"best of 35");
+            // An unobstructed pot with a reachable colour must remain an attacking shot.
+            var tactical=new Match(Sample(3));
+            for(int i=1;i<22;i++)tactical.B[i].live=i==7||i==6;
+            tactical.B[0].Position=new V2(0,-.367f);
+            tactical.B[7].Position=new V2(0,.39f);
+            tactical.B[6].Position=new V2(.62f,.12f);
+            var position=tactical.Table.Snapshot();
+            int seed=tactical.P.seed;
+            var positional=tactical.PlanShot(false,false);
+            Check(positional.attack&&positional.ball==7,"positional pot selection");
+            Check(tactical.P.seed==seed&&tactical.B[0].Position.x==position[0].x&&
+                tactical.B[0].Position.y==position[0].y&&!tactical.Table.Moving,"lookahead preserves live state");
+            Play(tactical,positional);
+            Check(tactical.LastPoints==1&&tactical.LastFoul==0&&tactical.B[0].live,"positional pot execution");
+            Check(tactical.FindPot().quality>0,"position on a colour");
+            tactical=new Match(Sample(3));
+            var safety=tactical.PlanShot(true,false);
+            Check(!safety.attack&&safety.ball>0,"opening safety selection");
+            Play(tactical,safety);
+            Check(tactical.LastFoul==0&&tactical.LastPoints==0&&tactical.P.active==1,"legal safety ends visit");
             var cpu=new Match(Sample(3));int shots=0;
             while(!cpu.EndedFrame && shots<125)
             {
