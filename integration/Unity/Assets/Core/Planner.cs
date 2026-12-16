@@ -207,7 +207,7 @@ namespace Snooker
             }
             return false;
         }
-        int OpponentPhase=>Reds>0?1:Max(2,P.phase);
+        int OpponentPhase=>Reds>0?1:Math.Max(2,P.phase);
         float SafetyLeave(IList<BallState> balls,V2 cue,int phase,bool opening)
         {
             float danger=Look(balls,cue,phase);
