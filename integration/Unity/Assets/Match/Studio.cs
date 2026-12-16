@@ -58,7 +58,8 @@ namespace Snooker
             cue=PutMesh(root,Bake(Joinery.Cue(),"Cue"),m,"Ash cue");
             var ivory=new Craft();ivory.Sphere(Vector3.zero,Vector3.one*R,Tint(0xffffff),36,23);
             Mesh ball=Bake(ivory,"Polished phenolic");
-            var plate=new Craft();plate.Quad(-X-Z,X-Z,X+Z,-X+Z,Tint(0));
+            // A circular contact mesh cannot expose rectangular shadow corners.
+            var plate=new Craft();plate.Band(Vector3.zero,0,1,0,2*PI,Tint(0),48);
             Mesh umbra=Bake(plate,"Contact");
             var shadow=Material("Penumbra");
             var paint=new Material[8];
