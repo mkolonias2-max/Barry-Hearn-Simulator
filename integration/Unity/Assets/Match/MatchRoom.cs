@@ -91,8 +91,17 @@ namespace Snooker
             shotClock=f.timed?(p.frame_seconds<300?15:10):0;
             if(!game.EndedFrame && !p.response)
             {
-                aim=game.PlanShot(false,!Mine);
-                if(aim.ball<1)aim=new Stroke{direction=V2.right,power=1.6f,ball=1};
+                // Manual play starts with a neutral line, not the AI's best pot.
+                if(Mine)
+                {
+                    aim=new Stroke{direction=V2.right,power=1.6f,ball=-1};
+                    Turn(0);
+                }
+                else
+                {
+                    aim=game.PlanShot(false,true);
+                    if(aim.ball<1)aim=new Stroke{direction=V2.right,power=1.6f,ball=1};
+                }
             }
             room.Sync(game.Table,0,reset);
             cut=true;
@@ -271,7 +280,7 @@ namespace Snooker
                     if(aimShift)
                     {
                         if(Mine&&Aiming&&!place&&room.Current!=Studio.View.Orbit)
-                            Turn(-delta.x/Screen.width*(room.Current==Studio.View.Cue ? .719f:3.71f));
+                            Turn(-delta.x/Screen.width*(room.Current==Studio.View.Cue ? .23f:1.10f));
                         else if(!place)room.Rotate(-delta.x*179/Screen.width,delta.y*87/Screen.height,1);
                     }
                     previousTouch=point;
