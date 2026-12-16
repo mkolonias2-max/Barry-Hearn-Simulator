@@ -100,14 +100,14 @@ namespace Snooker
         {
             Tip();
             float y=102;
-            if(Key(new Rect(7,y,148,51),"Fine left"))Turn(.00071f);
-            if(Key(new Rect(7,y+57,148,51),"Fine right"))Turn(-.00071f);
-            if(Key(new Rect(7,y+114,148,51),"Find a pot")){var pot=game.FindPot(game.Free);if(pot.ball>0){aim=pot;safe=false;}else p.message="No clear pot";}
-            if(Key(new Rect(7,y+171,148,51),"Safety",safe)){safe=true;aim=game.PlanShot(true);}
-            if(Key(new Rect(7,y+228,148,51),"Guides",lines))lines=!lines;
-            if(p.cue_in_hand&&Key(new Rect(7,y+285,148,51),place?"Cancel":"Move white",place))
+            if(Key(new Rect(7,y,148,51),"Fine left"))Turn(.00035f);
+            if(Key(new Rect(7,y+57,148,51),"Fine right"))Turn(-.00035f);
+            // Safety marks the player\'s intent; it must not choose a shot for them.
+            if(Key(new Rect(7,y+114,148,51),"Safety",safe)){safe=!safe;Turn(0);}
+            if(Key(new Rect(7,y+171,148,51),"Guides",lines))lines=!lines;
+            if(p.cue_in_hand&&Key(new Rect(7,y+228,148,51),place?"Cancel":"Move white",place))
             {place=!place;if(place)Select(Studio.View.Overhead);}
-            if(p.free_ball_available && Key(new Rect(7,y+342,148,51),game.Free>0?Match.Names[game.B[game.Free].value]:"Free ball"))
+            if(p.free_ball_available && Key(new Rect(7,y+285,148,51),game.Free>0?Match.Names[game.B[game.Free].value]:"Free ball"))
             {
                 int next=game.Free+1;
                 while(next<22 && (next==0||!game.B[next].live||game.On(next)))next++;
